@@ -16,8 +16,8 @@
   const dayLabel = (s) => asDate(s).toLocaleDateString('th-TH', { day: 'numeric', month: 'short' });
   const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 
-  const S = { charges: [], maint: [], visits: [], travelBy: 'trips', query: '', tab: 'home', month: today().slice(0, 7), metric: 'cost', rankKey: 'provider', rankScope: 'all' };
-  let editing = null, editingMaint = null;
+  const S = { charges: [], visits: [], sync: null, syncing: false, syncError: '', travelBy: 'trips', query: '', tab: 'home', month: today().slice(0, 7), metric: 'cost', rankKey: 'provider', rankScope: 'all' };
+  let editing = null;
   let receipt; // undefined = ไม่เปลี่ยน, null = เอาออก, string = รูปใหม่
 
   function toast(msg) {
@@ -29,30 +29,24 @@
   }
   const fail = (e) => { console.error(e); toast('ไม่สำเร็จ: ' + (e?.message || e)); };
 
-  async function reload() {
-    [S.charges, S.maint, S.visits] = await Promise.all([DB.all('charges'), DB.all('maint'), DB.all('visits')]);
+  async function reload(draw = true) {
+    [S.charges, S.visits, S.sync] = await Promise.all([DB.all('charges'), DB.all('visits'), Sync.config()]);
     S.charges.sort(Core.byDate);
     S.visits.sort(Core.visitOrder);
-    render();
+    if (draw) render();
   }
 
   // ---------- หน้าจอ ----------
   function render() {
     document.querySelectorAll('[data-tab]').forEach((b) => b.dataset.tab === S.tab ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'));
-    $('#view').innerHTML = { home: viewHome, list: viewList, travel: viewTravel, care: viewCare, data: viewData }[S.tab]();
+    $('#view').innerHTML = { home: viewHome, list: viewList, travel: viewTravel, data: viewData }[S.tab]();
     if (S.tab === 'home') drawChart();
   }
 
-  const latestOdo = () => Core.currentOdo([...S.charges, ...S.visits], S.maint);
+  const latestOdo = () => Core.currentOdo([...S.charges, ...S.visits]);
   const isDemo = (x) => x.id.startsWith('demo-');
   const demoNotice = () => [...S.charges, ...S.visits].some(isDemo)
     ? '<div class="notice row"><span>กำลังแสดงข้อมูลตัวอย่าง ไม่ใช่ข้อมูลจริง</span><button class="link" data-act="clearDemo">ลบข้อมูลตัวอย่าง</button></div>' : '';
-
-  function maintRows() {
-    const odo = latestOdo();
-    const order = { due: 0, soon: 1, unset: 2, ok: 3 };
-    return S.maint.map((m) => ({ m, st: Core.maintStatus(m, odo, today()) })).sort((a, b) => order[a.st.state] - order[b.st.state]);
-  }
 
   // iOS แยกที่เก็บข้อมูลของ Safari กับแอปบนหน้าจอโฮม เตือนก่อนที่จะกรอกผิดที่
   const installNotice = () => navigator.standalone === false
@@ -71,11 +65,12 @@
     const d = Core.distanceStats(S.charges, S.month);
     const prevM = Core.shiftMonth(S.month, -1);
     const prev = Core.summarize(S.charges.filter((c) => Core.monthOf(c) === prevM));
-    const alerts = maintRows().filter((x) => x.st.state === 'due' || x.st.state === 'soon');
+    const saved = inMonth.reduce((a, c) => a + Core.savedOf(c), 0);
     const perKm = d && d.perKm !== null ? num(d.perKm) : '–';
     const kmNote = !d ? 'ต้องมีเลขไมล์อย่างน้อย 2 ครั้ง' : d.perKm === null ? `รอค่าใช้จ่าย ${d.missingCost} ครั้ง` : `จาก ${fmt(d.km)} กม.`;
     return `<div class="stack">${installNotice()}${demoNotice()}
-      ${alerts.length ? `<div class="notice row"><span>${alerts.map((a) => `${esc(a.m.name)}: ${leftText(a.st)}`).join('<br>')}</span><button class="link" data-tab="care">ดูรายการ</button></div>` : ''}
+      ${!S.sync && S.charges.some((c) => !isDemo(c)) ? '<div class="notice row"><span>ข้อมูลอยู่ในเครื่องนี้เครื่องเดียว</span><button class="link" data-tab="data">ตั้งค่าสำรองอัตโนมัติ</button></div>'
+        : S.sync && S.syncError ? `<div class="notice row"><span>ยังไม่ได้สำรอง: ${esc(S.syncError)}</span><button class="link" data-tab="data">ดู</button></div>` : ''}
       <section class="card hero">
       <div class="monthbar">
         <button data-act="prevMonth" aria-label="เดือนก่อนหน้า">‹</button>
@@ -85,6 +80,7 @@
         <div><p class="muted">${S.month === today().slice(0, 7) ? "ค่าชาร์จเดือนนี้" : "ค่าชาร์จทั้งเดือน"}</p>
           <p class="big">${fmt(s.cost)} <small>บาท</small></p>
           <p class="muted">${s.count} ครั้ง${prev.count ? ` · ${monthShort(prevM)} ทั้งเดือน ${fmt(prev.cost)} บาท` : ''}</p>
+          ${saved ? `<p class="saved">ส่วนลดช่วยไป ${fmt(saved)} บาท</p>` : ''}
           ${s.pending ? `<p><button class="link" data-tab="list">มี ${s.pending} รายการที่ยังกรอกไม่ครบ</button></p>` : ''}</div>
         <dl class="facts">
           <div><dt>พลังงาน</dt><dd>${fmt(s.kwh, 1)}<small>kWh</small></dd></div>
@@ -108,9 +104,20 @@
           ${ranking(S.rankScope === 'all' ? S.charges : inMonth)}
         </section>
       </div>
-      <div><button class="btn" data-tab="data">สำรองและส่งออกข้อมูล</button></div></div>`;
+      ${speedCard()}</div>`;
   }
   const seg = (key, val, label) => `<button data-set="${key}" data-val="${val}" aria-pressed="${S[key] === val}">${label}</button>`;
+
+  function speedCard() {
+    const list = Core.speedRank(S.charges).slice(0, 6), b = Core.batteryShare(S.charges, BATTERY_KWH);
+    if (!list.length && !b) return '';
+    return `<section class="card stack">${list.length ? `<h2>ตู้ไหนชาร์จเร็ว</h2><ol class="ranks">${list.map((x) => `<li>
+      <div class="top"><span class="name">${esc(x.name)}</span><span class="rate">${fmt(x.kw)} kW</span></div>
+      <div class="bar" style="width:${(x.kw / list[0].kw) * 100}%"></div>
+      <p class="muted">${x.provider && x.provider !== x.name ? esc(x.provider) + ' · ' : ''}${x.count} ครั้ง · เฉลี่ยครั้งละ ${fmt(x.min / x.count)} นาที</p></li>`).join('')}</ol>
+      <p class="muted">กำลังไฟเฉลี่ยทั้งครั้ง ขึ้นกับ % แบตตอนเริ่มและอากาศด้วย ไม่ใช่แค่ตู้</p>` : ''}
+      ${b && b.plausible ? `<p>ไฟที่จ่ายเงินเข้าแบตราว <b>${fmt(b.share * 100)}%</b> <span class="muted">คิดจาก ${b.count} ครั้งที่มี % แบต เทียบแบต ${BATTERY_KWH} kWh</span></p>` : ''}</section>`;
+  }
 
   function ranking(list) {
     const r = Core.rankBy(list, S.rankKey);
@@ -160,7 +167,7 @@
     const pend = Core.isPending(c);
     const title = [c.provider, c.station].filter(Boolean).join(' · ') || 'ยังไม่ระบุที่ชาร์จ';
     const meta = [dayLabel(c.date) + ' ' + c.date.slice(11), has(c.kwh) && num(c.kwh) + ' kWh',
-      has(c.socBefore) && has(c.socAfter) && `${num(c.socBefore)}→${num(c.socAfter)}%`, has(c.odo) && num(c.odo) + ' กม.', c.hasReceipt && 'มีรูป'].filter(Boolean).join(' · ');
+      has(c.socBefore) && has(c.socAfter) && `${num(c.socBefore)}→${num(c.socAfter)}%`, Core.avgKw(c) !== null && fmt(Core.avgKw(c)) + ' kW', Core.savedOf(c) && 'ลด ' + num(Core.savedOf(c)), has(c.odo) && num(c.odo) + ' กม.'].filter(Boolean).join(' · ');
     return `<li><button class="entry charge" data-act="edit" data-id="${esc(c.id)}"><span class="av" aria-hidden="true">${esc((c.provider || '?').replace(/^ชาร์จที่/, '').slice(0, 2))}</span><span class="title">${esc(title)}</span>
       <span class="amt">${has(c.cost) ? fmt(c.cost, Number.isInteger(c.cost) ? 0 : 2) + ' บาท' : ''} ${pend ? '<span class="tag">กรอกต่อ</span>' : ''}</span>
       <span class="muted">${esc(meta)}${c.socAfter > c.socBefore && has(c.socBefore) ? `<span class="soc"><i style="left:${c.socBefore}%;width:${c.socAfter - c.socBefore}%"></i></span>` : ''}</span><span class="muted">${!pend && c.kwh > 0 ? fmt(c.cost / c.kwh, 2) + ' /kWh' : ''}</span></button></li>`;
@@ -176,12 +183,6 @@
         <ul class="entries">${[...groups[m]].reverse().map(entryRow).join('')}</ul></section>`).join('')}</div>`;
   }
 
-  function leftText(st) {
-    const p = [];
-    if (has(st.kmLeft)) p.push(st.kmLeft < 0 ? `เกินมา ${fmt(-st.kmLeft)} กม.` : `เหลือ ${fmt(st.kmLeft)} กม.`);
-    if (has(st.daysLeft)) p.push(st.daysLeft < 0 ? `เกินมา ${fmt(-st.daysLeft)} วัน` : `เหลือ ${fmt(st.daysLeft)} วัน`);
-    return p.join(' หรือ ') || 'ใส่ครั้งล่าสุดที่ทำ เพื่อเริ่มนับ';
-  }
   // ---------- การเดินทาง ----------
   const dayRange = (a, b) => (a === b ? `${dayLabel(a)} ${asDate(a).getFullYear() + 543}` : `${dayLabel(a)} – ${dayLabel(b)} ${asDate(b).getFullYear() + 543}`);
   const mapUrl = (v) => 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(has(v.lat) ? v.lat + ',' + v.lng : v.name);
@@ -258,36 +259,101 @@
     $('#visitError').textContent = err;
     if (err) return;
     v.photoCount = photos.length;
+    v.photoFiles = []; // คำนวณใหม่ตอนซิงก์
+    v.updatedAt = Date.now();
     v.thumb = photos.length ? await shrink(await (await fetch(photos[0])).blob(), 220) : '';
     await DB.write([['visits', 'put', v], photos.length ? ['photos', 'put', { id: v.id, data: photos }] : ['photos', 'delete', v.id]]);
     $('#visitDlg').close();
     S.tab = 'travel';
     await reload();
+    queueSync();
     toast('บันทึกแล้ว');
     navigator.storage?.persist?.().catch(() => {});
   }
 
-  function viewCare() {
-    const odo = latestOdo();
-    const tag = { due: '<span class="tag">ถึงกำหนดแล้ว</span>', soon: '<span class="tag">ใกล้ถึง</span>', ok: '<span class="tag ok">ปกติ</span>', unset: '' };
-    return `<div class="stack"><h1>ดูแลรถ</h1>
-      <p class="muted">${odo === null ? 'ยังไม่มีเลขไมล์ ใส่ตอนบันทึกการชาร์จได้เลย' : `เลขไมล์ล่าสุด ${fmt(odo)} กม. (จากที่บันทึกไว้ในแอป)`}</p>
-      <section class="card"><ul class="entries">${maintRows().map(({ m, st }) => `<li class="row">
-        <button class="entry" style="flex:1 1 220px;width:auto" data-act="editMaint" data-id="${esc(m.id)}"><span><strong>${esc(m.name)}</strong></span><span>${tag[st.state]}</span><span class="muted full">${leftText(st)}<br>ทุก ${[has(m.everyKm) && fmt(m.everyKm) + ' กม.', has(m.everyMonths) && fmt(m.everyMonths) + ' เดือน'].filter(Boolean).join(' หรือ ')}</span></button>
-        <button class="btn" data-act="doneMaint" data-id="${esc(m.id)}">ทำแล้ววันนี้</button></li>`).join('') || '<li class="muted">ยังไม่มีรายการ</li>'}</ul></section>
-      <div><button class="btn" data-act="newMaint">เพิ่มรายการ</button></div>
-      <p class="muted">ระยะที่ตั้งมาให้เป็นค่าเริ่มต้นทั่วไป ไม่ใช่ตารางของ GWM ปรับให้ตรงกับสมุดรับประกันของรถ การเตือนจะขึ้นในหน้าภาพรวมเมื่อเปิดแอป</p></div>`;
+  function syncCard() {
+    const c = S.sync;
+    if (!c) {
+      const owner = location.hostname.endsWith('.github.io') ? location.hostname.split('.')[0] : '';
+      const url = 'https://github.com/settings/personal-access-tokens/new?' + new URLSearchParams({ name: 'ora5-app', description: 'สมุดชาร์จ ORA 5', contents: 'write', expires_in: '366', ...(owner && { target_name: owner }) });
+      return `<section class="card stack"><h2>สำรองอัตโนมัติ</h2>
+        <p>เก็บสำเนาไว้ใน GitHub repo ส่วนตัวของคุณ ทุกครั้งที่บันทึก เปลี่ยนเครื่องก็ดึงกลับมาได้</p>
+        <ol class="steps"><li><a href="${esc(url)}" target="_blank" rel="noopener noreferrer">เปิดหน้าสร้างโทเคน</a></li>
+          <li>ที่ Repository access เลือก <b>Only select repositories</b> แล้วเลือก repo เก็บข้อมูลอันเดียว</li>
+          <li>ตรวจว่า Permissions มี Contents เป็น <b>Read and write</b> แล้วกดสร้าง</li>
+          <li>คัดลอกโทเคนมาวางที่นี่ โทเคนจะอยู่ในเครื่องนี้เท่านั้น</li></ol>
+        <form id="syncForm" class="stack" novalidate>
+          <label class="field">repo เก็บข้อมูล<input name="repo" autocomplete="off" autocapitalize="off" spellcheck="false" value="${esc(owner && owner + '/ora5-data')}" placeholder="ชื่อบัญชี/ora5-data"></label>
+          <label class="field">โทเคน<input name="token" type="password" autocomplete="off" placeholder="github_pat_..."></label>
+          <p class="error" id="syncError" role="alert"></p>
+          <div><button class="primary">เชื่อมและสำรองเลย</button></div></form></section>`;
+    }
+    return `<section class="card stack"><h2>สำรองอัตโนมัติ</h2>
+      <p>${S.syncing ? 'กำลังสำรอง' : S.syncError ? `<span class="error">${esc(S.syncError)}</span>` : c.last ? `เรียบร้อย ล่าสุด ${esc(new Date(c.last).toLocaleString('th-TH', { dateStyle: 'medium', timeStyle: 'short' }))}` : 'ยังไม่เคยสำรอง'}</p>
+      <p class="muted">เก็บที่ ${esc(c.repo)} ทั้งรายการชาร์จ การเดินทาง และรูป รูปที่ลบในแอปยังอยู่ในประวัติของ repo</p>
+      <div class="row" style="justify-content:flex-start"><button class="btn" data-act="syncNow" ${S.syncing ? 'disabled' : ''}>สำรองตอนนี้</button><button class="link danger" data-act="syncOff">เลิกเชื่อม</button></div></section>`;
   }
-
+  const oldReceipts = () => S.charges.filter((c) => c.hasReceipt && !c.rescanned && !c.end && !isDemo(c));
   function viewData() {
+    const old = oldReceipts().length;
     return `<div class="stack"><h1>ข้อมูลของคุณ</h1>
-      <p>การชาร์จ ${fmt(S.charges.length)} รายการ และสถานที่ ${fmt(S.visits.length)} บันทึก เก็บอยู่ในเครื่องนี้เท่านั้น ไม่ได้ส่งไปที่ไหน</p>
-      <section class="card stack"><h2>สำรองข้อมูล</h2>
-        <p class="muted">ถ้าลบแอปหรือล้างข้อมูลเบราว์เซอร์ ข้อมูลจะหายหมด ควรสำรองไว้เป็นระยะ ไฟล์รวมรูปทั้งหมดด้วย</p>
-        <div class="row" style="justify-content:flex-start"><button class="primary" data-act="backup">บันทึกไฟล์สำรอง</button>
+      <p class="muted">การชาร์จ ${fmt(S.charges.length)} รายการ และสถานที่ ${fmt(S.visits.length)} บันทึก</p>
+      ${syncCard()}
+      ${old ? `<section class="card stack"><h2>เติมข้อมูลจากใบเสร็จเดิม</h2><p class="muted">มี ${old} ใบที่บันทึกก่อนแอปรู้จักเวลาจบ ส่วนลด และรหัสตู้ แอปจะอ่านซ้ำและเติมเฉพาะช่องที่ว่าง ไม่แก้ยอดเงินหรือ kWh</p><div><button class="btn" data-act="rescan">อ่านใบเสร็จเดิมอีกครั้ง</button></div></section>` : ''}
+      <section class="card stack"><h2>ไฟล์สำรอง</h2>
+        <p class="muted">เก็บเป็นไฟล์เดียวรวมรูปทั้งหมด เผื่อไม่อยากใช้ GitHub หรืออยากมีอีกสำเนา</p>
+        <div class="row" style="justify-content:flex-start"><button class="btn" data-act="backup">บันทึกไฟล์สำรอง</button>
         <label class="btn">นำเข้าไฟล์สำรอง<input id="restoreInput" class="sr" type="file" accept=".json,application/json"></label></div></section>
       <section class="card stack"><h2>ส่งออก CSV</h2><p class="muted">เปิดใน Excel หรือ Google Sheets ได้</p>
         <div class="row" style="justify-content:flex-start"><button class="btn" data-act="csvAll">ทั้งหมด</button><button class="btn" data-act="csvMonth">เฉพาะ${monthLong(S.month)}</button><button class="btn" data-act="csvVisits">การเดินทาง</button></div></section></div>`;
+  }
+
+  // ---------- ซิงก์ ----------
+  let syncTimer, syncAgain = false;
+  const queueSync = (ms = 2500) => { clearTimeout(syncTimer); syncTimer = setTimeout(syncNow, ms); };
+  async function syncNow() {
+    clearTimeout(syncTimer);
+    syncTimer = 0;
+    if (!S.sync) return;
+    if (S.syncing) { syncAgain = true; return; }
+    S.syncing = true;
+    const before = S.syncError;
+    refreshData();
+    try {
+      const r = await Sync.run();
+      S.syncError = '';
+      S.syncing = false;
+      await reload(r.changed);
+    } catch (e) { console.warn(e); S.syncError = e.message; }
+    S.syncing = false;
+    refreshData();
+    if (S.tab === 'home' && before !== S.syncError) render();
+    if (syncAgain) { syncAgain = false; queueSync(); }
+  }
+  // วาดหน้าใหม่เฉพาะหน้าที่แสดงสถานะซิงก์ และไม่รบกวนตอนกำลังพิมพ์
+  function refreshData() { if (S.tab === 'data' && !$('#syncForm')) render(); }
+
+  // อ่านใบเสร็จที่บันทึกไว้แล้ว เติมเฉพาะรายละเอียดที่ยังว่าง
+  async function rescan() {
+    const list = oldReceipts();
+    let filled = 0;
+    for (const [i, { id }] of list.entries()) {
+      toast(`กำลังอ่านใบที่ ${i + 1} จาก ${list.length}`);
+      const img = await DB.get('receipts', id);
+      const p = img ? Core.parseReceipt(await OCR.read(img.data), { today: today() }) : {};
+      const c = await DB.get('charges', id); // อ่านใหม่เผื่อมีการแก้ระหว่างรอ
+      if (!c) continue;
+      const add = {};
+      if (!c.end && p.end > c.date && p.end.slice(0, 10) <= Core.shiftDay(c.date.slice(0, 10), 1)) add.end = p.end;
+      if (!has(c.listPrice) && p.listPrice > c.cost) add.listPrice = p.listPrice;
+      for (const k of ['ref', 'charger', 'peak']) if (!c[k] && p[k]) add[k] = p[k];
+      if (!has(c.socBefore) && !has(c.socAfter) && has(p.socBefore) && has(p.socAfter)) Object.assign(add, { socBefore: p.socBefore, socAfter: p.socAfter });
+      if (Object.keys(add).length) filled++;
+      await DB.write([['charges', 'put', { ...c, ...add, rescanned: true, updatedAt: Date.now() }]]);
+    }
+    await reload();
+    queueSync();
+    toast(`เติมข้อมูลได้ ${filled} จาก ${list.length} ใบ`);
   }
 
   // ---------- ฟอร์มการชาร์จ ----------
@@ -300,13 +366,13 @@
     touched.clear();
     f.querySelectorAll('.filled').forEach((x) => x.classList.remove('filled'));
     setScan('');
-    $('#more').open = !!c && (has(c.socBefore) || has(c.socAfter) || !!c.note);
+    $('#more').open = !!c;
     showQueue();
     $('#deleteCharge').hidden = !c;
     $('#chargeError').textContent = '';
     $('#receiptInput').value = '';
     f.elements.date.value = c ? c.date : nowLocal();
-    if (c) for (const k of ['provider', 'station', 'note', 'cost', 'kwh', 'odo', 'socBefore', 'socAfter']) f.elements[k].value = c[k] ?? '';
+    if (c) for (const k of ['provider', 'station', 'note', 'cost', 'kwh', 'odo', 'socBefore', 'socAfter', 'end', 'listPrice', 'ref', 'charger', 'peak']) f.elements[k].value = c[k] ?? '';
     $('#places').innerHTML = c ? '' : Core.frequentPlaces(S.charges, 6).map((p) =>
       `<button type="button" data-act="pick" data-provider="${esc(p.provider)}" data-station="${esc(p.station)}" aria-pressed="false">${esc([p.provider, p.station].filter(Boolean).join(' · '))}</button>`).join('');
     const names = [...new Set([...Core.frequentPlaces(S.charges, 99).map((p) => p.provider), ...PROVIDERS])];
@@ -328,7 +394,7 @@
   // ---------- อ่านใบเสร็จ ----------
   let scanId = 0; // เปลี่ยนเมื่อเปิดฟอร์มใหม่หรือเลือกรูปใหม่ ผลของรอบเก่าจะถูกทิ้ง
   const touched = new Set(); // ช่องที่ผู้ใช้แก้เอง ห้ามเขียนทับ
-  const SCAN_LABEL = { cost: 'ค่าใช้จ่าย', kwh: 'พลังงาน', provider: 'ค่าย', station: 'สถานี', date: 'วันที่', socBefore: '% แบต' };
+  const SCAN_LABEL = { cost: 'ค่าใช้จ่าย', kwh: 'พลังงาน', provider: 'ค่าย', station: 'สถานี', date: 'วันที่', socBefore: '% แบต', end: 'เวลาจบ', listPrice: 'ราคาก่อนลด', charger: 'รหัสตู้', ref: 'เลขอ้างอิง' };
   function setScan(msg, progress) {
     $('#scanStatus').textContent = msg;
     const p = $('#scanProgress');
@@ -367,7 +433,7 @@
     const e = $('#chargeForm').elements;
     if (r.day) r.date = r.day + 'T' + (r.time || e.date.value.slice(11, 16) || '12:00');
     const got = [];
-    for (const k of ['cost', 'kwh', 'provider', 'station', 'date', 'socBefore', 'socAfter']) {
+    for (const k of ['cost', 'kwh', 'provider', 'station', 'date', 'socBefore', 'socAfter', 'end', 'listPrice', 'charger', 'ref', 'peak']) {
       const el = e[k];
       if (el.classList.contains('filled')) { el.classList.remove('filled'); if (k !== 'date') el.value = ''; }
       if (!has(r[k]) || touched.has(k) || (editing && el.value)) continue;
@@ -375,7 +441,6 @@
       el.classList.add('filled');
       if (SCAN_LABEL[k]) got.push(SCAN_LABEL[k]);
     }
-    if (has(r.socBefore)) $('#more').open = true;
     const miss = ['cost', 'kwh'].filter((k) => !e[k].value).map((k) => SCAN_LABEL[k]);
     if (!r.day && !touched.has('date') && !editing) miss.push('วันที่');
     setScan(got.length ? `อ่านได้: ${got.join(', ')} ตรวจเทียบกับรูปก่อนบันทึก${miss.length ? `\nไม่เจอ: ${miss.join(', ')} ช่วยใส่เอง` : ''}`
@@ -385,8 +450,8 @@
 
   function readCharge() {
     const e = $('#chargeForm').elements;
-    const o = { date: e.date.value.slice(0, 16), provider: e.provider.value.trim(), station: e.station.value.trim(), note: e.note.value.trim() };
-    for (const k of ['cost', 'kwh', 'odo', 'socBefore', 'socAfter']) o[k] = Core.parseNum(e[k].value);
+    const o = { date: e.date.value.slice(0, 16), provider: e.provider.value.trim(), station: e.station.value.trim(), note: e.note.value.trim(), end: e.end.value.slice(0, 16), ref: e.ref.value.trim(), charger: e.charger.value.trim(), peak: e.peak.value };
+    for (const k of ['cost', 'kwh', 'odo', 'socBefore', 'socAfter', 'listPrice']) o[k] = Core.parseNum(e[k].value);
     return o;
   }
   function hints() {
@@ -400,21 +465,21 @@
     } else if (!has(o.kwh) && o.socAfter > o.socBefore && has(o.socBefore)) {
       h.textContent = `จาก % แบต น่าจะเข้าแบตราว ${fmt((o.socAfter - o.socBefore) / 100 * BATTERY_KWH, 1)} kWh (ตู้มักคิดมากกว่านี้เล็กน้อย)`;
     }
-    const dup = has(o.cost) && S.charges.find((c) => c.id !== editing?.id && c.cost === o.cost && c.date.slice(0, 10) === o.date.slice(0, 10));
-    $('#dupHint').textContent = dup ? 'มีรายการวันเดียวกันยอดเท่ากันอยู่แล้ว อาจบันทึกซ้ำ' : '';
+    const dup = S.charges.find((c) => c.id !== editing?.id && ((o.ref && c.ref === o.ref) || (has(o.cost) && c.cost === o.cost && c.date.slice(0, 10) === o.date.slice(0, 10))));
+    $('#dupHint').textContent = !dup ? '' : o.ref && dup.ref === o.ref ? 'ใบเสร็จเลขนี้บันทึกไว้แล้ว' : 'มีรายการวันเดียวกันยอดเท่ากันอยู่แล้ว อาจบันทึกซ้ำ';
     const bad = Core.odoConflict(S.charges, { ...o, id: editing?.id });
     if (bad) {
       g.textContent = bad.kind === 'low' ? `น้อยกว่าครั้งก่อนหน้า (${fmt(bad.km)} กม.)` : `มากกว่าครั้งถัดไป (${fmt(bad.km)} กม.)`;
       g.classList.add('warn');
     } else if (!has(o.odo) && !editing) {
-      const last = Core.currentOdo(S.charges, []);
+      const last = latestOdo();
       if (has(last)) g.textContent = `ครั้งล่าสุด ${fmt(last)} กม.`;
     }
     $('#stations').innerHTML = [...new Set(S.charges.filter((c) => c.station && (!o.provider || c.provider === o.provider)).map((c) => c.station))].map((s) => `<option value="${esc(s)}">`).join('');
     document.querySelectorAll('#places button').forEach((b) => b.setAttribute('aria-pressed', b.dataset.provider === o.provider && b.dataset.station === o.station));
   }
 
-  const NUM_LABEL = { cost: 'ค่าใช้จ่าย', kwh: 'พลังงาน', odo: 'เลขไมล์', socBefore: 'แบตก่อนชาร์จ', socAfter: 'แบตหลังชาร์จ', everyKm: 'ระยะกิโลเมตร', everyMonths: 'จำนวนเดือน', lastKm: 'เลขไมล์ล่าสุด' };
+  const NUM_LABEL = { cost: 'ค่าใช้จ่าย', kwh: 'พลังงาน', odo: 'เลขไมล์', socBefore: 'แบตก่อนชาร์จ', socAfter: 'แบตหลังชาร์จ', listPrice: 'ราคาก่อนลด' };
   function numError(form, obj) {
     for (const k in NUM_LABEL) {
       const el = form.elements[k];
@@ -428,6 +493,7 @@
     if (!o.date) return 'ใส่วันและเวลาด้วย';
     if (o.socBefore > 100 || o.socAfter > 100) return 'แบตเตอรี่ต้องไม่เกิน 100%';
     if (has(o.socBefore) && has(o.socAfter) && o.socAfter < o.socBefore) return 'แบตหลังชาร์จต้องไม่น้อยกว่าก่อนชาร์จ';
+    if (o.end && (o.end < o.date || Date.parse(o.end) - Date.parse(o.date) > 2 * 864e5)) { $('#more').open = true; return 'เวลาจบต้องอยู่หลังเวลาเริ่ม และไม่เกิน 2 วัน'; }
     const pic = typeof receipt === 'string' || (receipt === undefined && editing?.hasReceipt);
     if (!o.provider && !o.station && !has(o.cost) && !has(o.kwh) && !pic) return 'ใส่อย่างน้อยหนึ่งอย่าง: ค่าย ค่าใช้จ่าย พลังงาน หรือรูปใบเสร็จ';
     return '';
@@ -437,7 +503,8 @@
     $('#chargeError').textContent = err;
     if (err) return;
     const id = editing?.id || newId();
-    const c = { ...o, id, hasReceipt: receipt === undefined ? !!editing?.hasReceipt : receipt !== null };
+    const c = { ...o, id, hasReceipt: receipt === undefined ? !!editing?.hasReceipt : receipt !== null,
+      receiptFile: receipt === undefined ? editing?.receiptFile || '' : '', rescanned: receipt === undefined ? !!editing?.rescanned : receipt !== null, updatedAt: Date.now() };
     const ops = [['charges', 'put', c]];
     if (typeof receipt === 'string') ops.push(['receipts', 'put', { id, data: receipt }]);
     if (receipt === null) ops.push(['receipts', 'delete', id]);
@@ -445,6 +512,7 @@
     S.month = Core.monthOf(c) > today().slice(0, 7) ? S.month : Core.monthOf(c);
     $('#chargeDlg').close();
     await reload();
+    queueSync();
     const next = queue.shift();
     if (next) { await openCharge(); takeReceipt(next); }
     toast(Core.isPending(c) ? 'บันทึกแล้ว ค่อยกลับมากรอกที่เหลือได้' : 'บันทึกแล้ว');
@@ -470,36 +538,6 @@
     } finally { URL.revokeObjectURL(url); }
   }
 
-  // ---------- ดูแลรถ ----------
-  function openMaint(m) {
-    const f = $('#maintForm');
-    f.reset();
-    editingMaint = m || null;
-    $('#maintError').textContent = '';
-    $('#deleteMaint').hidden = !m;
-    if (m) for (const k of ['name', 'everyKm', 'everyMonths', 'lastKm', 'lastDate']) f.elements[k].value = m[k] ?? '';
-    $('#maintDlg').showModal();
-  }
-  async function saveMaint() {
-    const f = $('#maintForm'), e = f.elements;
-    const m = { id: editingMaint?.id || newId(), name: e.name.value.trim(), lastDate: e.lastDate.value };
-    for (const k of ['everyKm', 'everyMonths', 'lastKm']) m[k] = Core.parseNum(e[k].value);
-    const err = numError(f, m) || (!m.name ? 'ใส่ชื่อรายการด้วย' : !(m.everyKm > 0) && !(m.everyMonths > 0) ? 'ใส่ระยะกิโลเมตรหรือจำนวนเดือนอย่างน้อยหนึ่งอย่าง'
-      : has(m.everyMonths) && !Number.isInteger(m.everyMonths) ? 'จำนวนเดือนต้องเป็นจำนวนเต็ม' : '');
-    $('#maintError').textContent = err;
-    if (err) return;
-    if (!m.everyKm) m.everyKm = null;
-    if (!m.everyMonths) m.everyMonths = null;
-    await DB.write([['maint', 'put', m]]);
-    $('#maintDlg').close();
-    await reload();
-  }
-  async function seedMaint() {
-    if (await DB.get('meta', 'seeded')) return;
-    const mk = (id, name, everyKm, everyMonths) => ['maint', 'put', { id, name, everyKm, everyMonths, lastKm: null, lastDate: '' }];
-    await DB.write([mk('tire-pressure', 'เช็กลมยาง', null, 1), mk('tire-rotate', 'สลับยาง', 10000, null), mk('service', 'เข้าศูนย์เช็กระยะ', 20000, 12), ['meta', 'put', { id: 'seeded' }]]);
-  }
-
   // ---------- ไฟล์ ----------
   async function saveFile(name, text, type) {
     const file = new File([text], name, { type });
@@ -517,8 +555,11 @@
     let b;
     try { b = Core.parseBackup(await file.text()); } catch (e) { return toast(e instanceof SyntaxError ? 'ไฟล์นี้อ่านไม่ได้' : e.message); }
     if (!confirm(`นำเข้าการชาร์จ ${b.charges.length} รายการ และสถานที่ ${b.visits.length} บันทึก รายการเดิมที่ซ้ำกันจะถูกแทนที่ด้วยข้อมูลในไฟล์ ทำต่อไหม`)) return;
-    await DB.write([...b.charges.map((c) => ['charges', 'put', c]), ...b.maint.map((m) => ['maint', 'put', m]), ...b.receipts.map((r) => ['receipts', 'put', r]), ...b.visits.map((v) => ['visits', 'put', v]), ...b.photos.map((p) => ['photos', 'put', p])]);
+    // นับเป็นการแก้ตอนนี้ เพื่อให้รายการที่เคยลบแล้วกลับมาได้
+    const at = Date.now();
+    await DB.write([...b.charges.map((c) => ['charges', 'put', { ...c, updatedAt: at }]), ...b.receipts.map((r) => ['receipts', 'put', r]), ...b.visits.map((v) => ['visits', 'put', { ...v, updatedAt: at }]), ...b.photos.map((p) => ['photos', 'put', p])]);
     await reload();
+    queueSync();
     toast(`นำเข้าแล้ว ${b.charges.length + b.visits.length} รายการ${b.skipped ? ` ข้ามที่ผิดรูปแบบ ${b.skipped}` : ''}`);
   }
   function monthReport() {
@@ -571,19 +612,14 @@
     removeReceipt: () => { scanId++; setScan(''); receipt = null; $('#receiptInput').value = ''; showReceipt(null); },
     deleteCharge: async () => {
       if (!confirm('ลบรายการนี้ รวมถึงรูปใบเสร็จ? กู้คืนไม่ได้')) return;
-      await DB.write([['charges', 'delete', editing.id], ['receipts', 'delete', editing.id]]);
-      $('#chargeDlg').close(); await reload(); toast('ลบแล้ว');
+      await DB.write([['charges', 'delete', editing.id], ['receipts', 'delete', editing.id], ['tombs', 'put', { id: 'charges:' + editing.id, at: Date.now() }]]);
+      $('#chargeDlg').close(); await reload(); queueSync(); toast('ลบแล้ว');
     },
     prevMonth: () => { S.month = Core.shiftMonth(S.month, -1); render(); },
     nextMonth: () => { S.month = Core.shiftMonth(S.month, 1); render(); },
-    newMaint: () => openMaint(),
-    editMaint: (el) => openMaint(find(S.maint, el)),
-    doneMaint: async (el) => {
-      const m = find(S.maint, el), odo = latestOdo();
-      if (!confirm(`บันทึกว่า "${m.name}" ทำแล้ววันนี้${has(odo) ? ` ที่ ${fmt(odo)} กม.` : ''}?`)) return;
-      await DB.write([['maint', 'put', { ...m, lastDate: today(), lastKm: odo }]]); await reload();
-    },
-    deleteMaint: async () => { if (!confirm('ลบรายการนี้?')) return; await DB.write([['maint', 'delete', editingMaint.id]]); $('#maintDlg').close(); await reload(); },
+    syncNow: () => syncNow(),
+    syncOff: async () => { if (!confirm('เลิกเชื่อมกับ GitHub? ข้อมูลในเครื่องและใน repo ยังอยู่ แต่จะไม่สำรองอัตโนมัติ')) return; await Sync.disconnect(); S.syncError = ''; await reload(); },
+    rescan: () => rescan(),
     demo: async () => { await DB.write([...demoData().map((c) => ['charges', 'put', c]), ...demoVisits().map((v) => ['visits', 'put', v])]); S.tab = 'home'; S.month = Core.monthOf(demoData().at(-1)); await reload(); },
     clearDemo: async () => {
       await DB.write([...S.charges.filter(isDemo).flatMap((c) => [['charges', 'delete', c.id], ['receipts', 'delete', c.id]]),
@@ -606,11 +642,11 @@
     },
     deleteVisit: async () => {
       if (!confirm('ลบบันทึกนี้ รวมถึงรูปทั้งหมด? กู้คืนไม่ได้')) return;
-      await DB.write([['visits', 'delete', editingVisit.id], ['photos', 'delete', editingVisit.id]]);
-      $('#visitDlg').close(); await reload(); toast('ลบแล้ว');
+      await DB.write([['visits', 'delete', editingVisit.id], ['photos', 'delete', editingVisit.id], ['tombs', 'put', { id: 'visits:' + editingVisit.id, at: Date.now() }]]);
+      $('#visitDlg').close(); await reload(); queueSync(); toast('ลบแล้ว');
     },
     csvVisits: () => saveFile(`ora5-travel-${today()}.csv`, Core.visitsCSV(S.visits), 'text/csv'),
-    backup: async () => saveFile(`ora5-backup-${today()}.json`, JSON.stringify({ app: 'ora5-charge-log', version: 1, charges: S.charges, maint: S.maint, visits: S.visits, receipts: await DB.all('receipts'), photos: await DB.all('photos') }), 'application/json'),
+    backup: async () => saveFile(`ora5-backup-${today()}.json`, JSON.stringify({ app: 'ora5-charge-log', version: 1, charges: S.charges, visits: S.visits, receipts: await DB.all('receipts'), photos: await DB.all('photos') }), 'application/json'),
     csvAll: () => saveFile(`ora5-charges-${today()}.csv`, Core.toCSV(S.charges), 'text/csv'),
     csvMonth: () => saveFile(`ora5-charges-${S.month}.csv`, Core.toCSV(S.charges.filter((c) => Core.monthOf(c) === S.month)), 'text/csv'),
     share: async () => {
@@ -654,7 +690,15 @@
     try { await fn(); } catch (e) { fail(e); } finally { b.disabled = false; }
   });
   onSubmit('#chargeForm', saveCharge);
-  onSubmit('#maintForm', saveMaint);
+  document.addEventListener('submit', async (ev) => {
+    if (ev.target.id !== 'syncForm') return;
+    ev.preventDefault();
+    const f = ev.target, b = f.querySelector('.primary');
+    b.disabled = true;
+    $('#syncError').textContent = '';
+    try { await Sync.connect(f.elements.repo.value.trim(), f.elements.token.value.trim()); await reload(); syncNow(); }
+    catch (e) { const el = $('#syncError'); if (el) el.textContent = e.message; b.disabled = false; }
+  });
   onSubmit('#visitForm', saveVisit);
   document.addEventListener('input', (ev) => { if (ev.target.id === 'search') { S.query = ev.target.value; $('#placeList').innerHTML = placeList(); } });
   $('#chargeForm').addEventListener('input', (ev) => {
@@ -691,7 +735,12 @@
   });
 
   if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(console.warn);
-  seedMaint().then(reload).catch((e) => {
+  addEventListener('online', () => queueSync(500));
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') { if (syncTimer) syncNow(); } // กำลังจะปิดแอป รีบสำรองที่ค้าง
+    else if (S.sync && Date.now() - S.sync.last > 6e5) queueSync(500);
+  });
+  reload().then(() => queueSync(800)).catch((e) => {
     console.error(e);
     $('#view').innerHTML = '<div class="card empty"><div class="stack"><h1>เปิดที่เก็บข้อมูลไม่ได้</h1><p class="muted">ถ้าใช้โหมดส่วนตัว (Private) ให้เปิดในหน้าต่างปกติแทน</p></div></div>';
   });

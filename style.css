@@ -171,3 +171,9 @@ progress{width:100%;height:6px;accent-color:var(--accent)}
 .two.big input{font-size:1.6rem;font-weight:650;min-height:62px}
 dialog input.filled{border-color:var(--accent);background:var(--wash)}
 #dupHint:empty{display:none}
+
+.hero .saved{font-weight:600;color:#fff}
+.steps{margin:0;padding-left:1.3em;display:grid;gap:6px}
+.steps a{color:inherit;font-weight:600}
+.field{display:grid;gap:4px;font-size:.9rem;color:var(--ink2)}
+.field input{width:100%;min-height:46px;padding:8px 12px;border:1px solid var(--base);border-radius:10px;background:var(--bg);color:var(--ink);font-size:1rem}

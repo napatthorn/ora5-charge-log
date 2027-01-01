@@ -23,7 +23,7 @@
   <button data-tab="list"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6"/></svg>ประวัติ</button>
   <button class="add" data-act="new"><span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2 5 13.5h6L10 22l9-12.5h-6.5z"/></svg></span>บันทึกชาร์จ</button>
   <button data-tab="travel"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s7-6.2 7-11.5a7 7 0 0 0-14 0C5 14.800 12 21 12 21z"/><circle cx="12" cy="9.500" r="2.500"/></svg>เดินทาง</button>
-  <button data-tab="care"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 16V11l2-5h10l2 5v5zM5 11h14M7 16v3M17 16v3"/></svg>ดูแลรถ</button>
+  <button data-tab="data"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 18a4.500 4.500 0 0 1-.5-9 6 6 0 0 1 11.500 1.500A3.800 3.800 0 0 1 17.500 18M12 21v-8M9 15.500l3-3 3 3"/></svg>ข้อมูล</button>
 </nav>
 
 <dialog id="chargeDlg" aria-labelledby="chargeTitle">
@@ -51,10 +51,19 @@
       <label>เลขไมล์ (กม.)<input name="odo" inputmode="numeric" autocomplete="off"></label>
       <p class="hint" id="odoHint" aria-live="polite"></p>
       <label>วันและเวลา<input name="date" type="datetime-local" required></label>
-      <details id="more"><summary>ใส่ % แบตและหมายเหตุ</summary><div class="stack">
+      <details id="more"><summary>รายละเอียดเพิ่มเติม</summary><div class="stack">
         <div class="two">
           <label>แบตก่อนชาร์จ (%)<input name="socBefore" inputmode="numeric" autocomplete="off"></label>
           <label>แบตหลังชาร์จ (%)<input name="socAfter" inputmode="numeric" autocomplete="off"></label>
+        </div>
+        <label>เวลาจบ<input name="end" type="datetime-local"></label>
+        <div class="two">
+          <label>ราคาก่อนลด (บาท)<input name="listPrice" inputmode="decimal" autocomplete="off"></label>
+          <label>ช่วงค่าไฟ<select name="peak"><option value="">ไม่ระบุ</option><option value="on">On-peak</option><option value="off">Off-peak</option></select></label>
+        </div>
+        <div class="two">
+          <label>รหัสตู้<input name="charger" autocomplete="off"></label>
+          <label>เลขอ้างอิง<input name="ref" autocomplete="off"></label>
         </div>
         <label>หมายเหตุ<input name="note" autocomplete="off"></label></div></details>
       <p class="error" id="chargeError" role="alert"></p>
@@ -62,25 +71,6 @@
     <footer><button type="button" class="link danger" id="deleteCharge" data-act="deleteCharge">ลบรายการนี้</button><button class="primary" id="saveCharge">บันทึก</button></footer>
   </form>
   <datalist id="providers"></datalist><datalist id="stations"></datalist>
-</dialog>
-
-<dialog id="maintDlg" aria-labelledby="maintTitle">
-  <form id="maintForm" novalidate>
-    <header><h2 id="maintTitle">รายการดูแลรถ</h2><button type="button" class="link" data-act="close">ยกเลิก</button></header>
-    <div class="body">
-      <label>เรื่องที่ต้องทำ<input name="name" autocomplete="off"></label>
-      <div class="two">
-        <label>ทุกกี่กิโลเมตร<input name="everyKm" inputmode="numeric" autocomplete="off"></label>
-        <label>ทุกกี่เดือน<input name="everyMonths" inputmode="numeric" autocomplete="off"></label>
-      </div>
-      <div class="two">
-        <label>ทำล่าสุดที่เลขไมล์<input name="lastKm" inputmode="numeric" autocomplete="off"></label>
-        <label>ทำล่าสุดวันที่<input name="lastDate" type="date"></label>
-      </div>
-      <p class="error" id="maintError" role="alert"></p>
-    </div>
-    <footer><button type="button" class="link danger" id="deleteMaint" data-act="deleteMaint">ลบรายการนี้</button><button class="primary">บันทึก</button></footer>
-  </form>
 </dialog>
 
 <dialog id="visitDlg" aria-labelledby="visitTitle">
@@ -117,6 +107,7 @@
 <script src="core.js"></script>
 <script src="ocr.js"></script>
 <script src="db.js"></script>
+<script src="sync.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

@@ -21,6 +21,8 @@
     return `${Math.floor(i / 12)}-${String((i % 12) + 1).padStart(2, '0')}`;
   }
 
+  const shiftDay = (ymd, n) => new Date(Date.parse(ymd) + n * 864e5).toISOString().slice(0, 10);
+
   // ราคาต่อ kWh คิดเฉพาะรายการที่มีทั้งค่าใช้จ่ายและพลังงาน ไม่งั้นค่าเฉลี่ยจะเพี้ยน
   function summarize(list) {
     const s = { count: list.length, cost: 0, kwh: 0, pending: 0, perKwh: null };
@@ -97,8 +99,8 @@
     return [...m.values()].sort((a, b) => b.n - a.n || (a.last < b.last ? 1 : -1)).slice(0, limit);
   }
 
-  function currentOdo(charges, maint) {
-    const v = [...charges.map((c) => c.odo), ...maint.map((m) => m.lastKm)].filter(has);
+  function currentOdo(list) {
+    const v = list.map((c) => c.odo).filter(has);
     return v.length ? Math.max(...v) : null;
   }
 
@@ -113,24 +115,6 @@
     return null;
   }
 
-  function addMonths(ymd, n) {
-    const [y, m, d] = ymd.split('-').map(Number);
-    const last = new Date(Date.UTC(y, m - 1 + n + 1, 0)).getUTCDate();
-    return new Date(Date.UTC(y, m - 1 + n, Math.min(d, last))).toISOString().slice(0, 10);
-  }
-
-  const SOON_KM = 1000, SOON_DAYS = 14;
-  function maintStatus(item, odo, today) {
-    const kmLeft = has(item.everyKm) && has(item.lastKm) && has(odo) ? item.lastKm + item.everyKm - odo : null;
-    const due = has(item.everyMonths) && item.lastDate ? addMonths(item.lastDate, item.everyMonths) : null;
-    const daysLeft = due ? Math.round((Date.parse(due) - Date.parse(today)) / 864e5) : null;
-    let state = 'ok';
-    if (kmLeft === null && daysLeft === null) state = 'unset';
-    else if ((has(kmLeft) && kmLeft <= 0) || (has(daysLeft) && daysLeft <= 0)) state = 'due';
-    else if ((has(kmLeft) && kmLeft <= SOON_KM) || (has(daysLeft) && daysLeft <= SOON_DAYS)) state = 'soon';
-    return { state, kmLeft, daysLeft };
-  }
-
   function csvCell(v) {
     if (!has(v)) return '';
     let s = String(v);
@@ -140,11 +124,12 @@
   }
   const csvText = (rows) => '\uFEFF' + rows.map((r) => r.map(csvCell).join(',')).join('\r\n') + '\r\n';
   function toCSV(charges) {
-    const head = ['วันที่', 'เวลา', 'ค่าย', 'สถานี', 'พลังงาน (kWh)', 'ค่าใช้จ่าย (บาท)', 'บาท/kWh', 'เลขไมล์ (กม.)', 'แบตก่อน (%)', 'แบตหลัง (%)', 'หมายเหตุ'];
+    const head = ['วันที่', 'เวลา', 'ค่าย', 'สถานี', 'พลังงาน (kWh)', 'ค่าใช้จ่าย (บาท)', 'บาท/kWh', 'เลขไมล์ (กม.)', 'แบตก่อน (%)', 'แบตหลัง (%)', 'เวลาจบ', 'กำลังเฉลี่ย (kW)', 'ราคาก่อนลด (บาท)', 'ช่วงค่าไฟ', 'รหัสตู้', 'เลขอ้างอิง', 'หมายเหตุ'];
     const rows = [...charges].sort(byDate).map((c) => [
       c.date.slice(0, 10), c.date.slice(11, 16), c.provider, c.station, c.kwh, c.cost,
       !isPending(c) && c.kwh > 0 ? Number((c.cost / c.kwh).toFixed(2)) : null,
-      c.odo, c.socBefore, c.socAfter, c.note,
+      c.odo, c.socBefore, c.socAfter, (c.end || '').replace('T', ' '), has(avgKw(c)) ? Number(avgKw(c).toFixed(1)) : null, c.listPrice,
+      c.peak === 'on' ? 'On-peak' : c.peak === 'off' ? 'Off-peak' : '', c.charger, c.ref ? 'เลขที่ ' + c.ref : '', c.note,
     ]);
     return csvText([head, ...rows]);
   }
@@ -195,41 +180,112 @@
       ...[...visits].sort(visitOrder).map((v) => [v.date, lastDay(v), v.name, KINDS[v.kind], v.trip, v.cost, v.odo, v.lat, v.lng, v.note])]);
   }
 
-  // ตรวจไฟล์สำรองก่อนนำเข้า รับเฉพาะฟิลด์ที่รู้จัก
+  // ---------- ตรวจข้อมูลที่มาจากนอกแอป รับเฉพาะฟิลด์ที่รู้จัก ----------
+  const numOr = (v) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : null);
+  const strOr = (v) => (typeof v === 'string' ? v : '');
+  const okId = (v) => typeof v === 'string' && v !== '';
+  const isStamp = (v) => typeof v === 'string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d$/.test(v);
+  const isDay = (v) => typeof v === 'string' && /^\d{4}-\d\d-\d\d$/.test(v);
+  const isImg = (s) => typeof s === 'string' && /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(s);
+  const isFile = (v) => typeof v === 'string' && /^[a-f0-9]{24}\.(jpg|png|webp)$/.test(v);
+  const coord = (v, max) => (typeof v === 'number' && Math.abs(v) <= max ? v : null);
+
+  function cleanCharge(c) {
+    if (!c || !okId(c.id) || !isStamp(c.date)) return null;
+    const receiptFile = isFile(c.receiptFile) ? c.receiptFile : '';
+    return {
+      id: c.id, date: c.date, end: isStamp(c.end) ? c.end : '', provider: strOr(c.provider), station: strOr(c.station), note: strOr(c.note),
+      kwh: numOr(c.kwh), cost: numOr(c.cost), listPrice: numOr(c.listPrice), odo: numOr(c.odo), socBefore: numOr(c.socBefore), socAfter: numOr(c.socAfter),
+      ref: strOr(c.ref), charger: strOr(c.charger), peak: c.peak === 'on' || c.peak === 'off' ? c.peak : '',
+      hasReceipt: !!receiptFile, receiptFile, rescanned: c.rescanned === true, updatedAt: numOr(c.updatedAt) ?? 0,
+    };
+  }
+  function cleanVisit(v) {
+    if (!v || !okId(v.id) || !strOr(v.name) || !isDay(v.date)) return null;
+    const photoFiles = Array.isArray(v.photoFiles) ? v.photoFiles.filter(isFile) : [];
+    return {
+      id: v.id, name: v.name, kind: Object.hasOwn(KINDS, v.kind) ? v.kind : 'other', date: v.date, endDate: isDay(v.endDate) ? v.endDate : '',
+      trip: strOr(v.trip), note: strOr(v.note), cost: numOr(v.cost), odo: numOr(v.odo), lat: coord(v.lat, 90), lng: coord(v.lng, 180),
+      thumb: isImg(v.thumb) ? v.thumb : '', photoCount: photoFiles.length, photoFiles, updatedAt: numOr(v.updatedAt) ?? 0,
+    };
+  }
+  const CLEAN = { charges: cleanCharge, visits: cleanVisit };
+  const cleanAll = (kind, list) => (Array.isArray(list) ? list : []).map(CLEAN[kind]).filter(Boolean);
+
+  // ไฟล์สำรองแบบกดบันทึกเอง มีรูปฝังอยู่ในไฟล์
   function parseBackup(text) {
     const d = JSON.parse(text);
     if (!d || d.app !== 'ora5-charge-log' || !Array.isArray(d.charges)) throw new Error('ไม่ใช่ไฟล์สำรองของแอปนี้');
-    const num = (v) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : null);
-    const str = (v) => (typeof v === 'string' ? v : '');
-    const okId = (v) => typeof v === 'string' && v !== '';
-    const receipts = (Array.isArray(d.receipts) ? d.receipts : []).filter(
-      (r) => r && okId(r.id) && /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(r.data)
-    ).map((r) => ({ id: r.id, data: r.data }));
-    const withImg = new Set(receipts.map((r) => r.id));
-    const charges = d.charges
-      .filter((c) => c && okId(c.id) && /^\d{4}-\d\d-\d\dT\d\d:\d\d$/.test(c.date))
-      .map((c) => ({
-        id: c.id, date: c.date, provider: str(c.provider), station: str(c.station), note: str(c.note),
-        kwh: num(c.kwh), cost: num(c.cost), odo: num(c.odo), socBefore: num(c.socBefore), socAfter: num(c.socAfter),
-        hasReceipt: withImg.has(c.id),
-      }));
-    const maint = (Array.isArray(d.maint) ? d.maint : []).filter((m) => m && okId(m.id) && str(m.name)).map((m) => ({
-      id: m.id, name: m.name, everyKm: num(m.everyKm), everyMonths: num(m.everyMonths), lastKm: num(m.lastKm),
-      lastDate: /^\d{4}-\d\d-\d\d$/.test(m.lastDate) ? m.lastDate : '',
-    }));
-    const isImg = (s) => typeof s === 'string' && /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(s);
-    const day = (v) => (typeof v === 'string' && /^\d{4}-\d\d-\d\d$/.test(v) ? v : '');
-    const coord = (v, max) => (typeof v === 'number' && Math.abs(v) <= max ? v : null);
-    const photos = (Array.isArray(d.photos) ? d.photos : []).filter((p) => p && okId(p.id) && Array.isArray(p.data))
-      .map((p) => ({ id: p.id, data: p.data.filter(isImg) }));
-    const photoCount = new Map(photos.map((p) => [p.id, p.data.length]));
-    const rawVisits = Array.isArray(d.visits) ? d.visits : [];
-    const visits = rawVisits.filter((v) => v && okId(v.id) && str(v.name) && day(v.date)).map((v) => ({
-      id: v.id, name: v.name, kind: Object.hasOwn(KINDS, v.kind) ? v.kind : 'other', date: v.date, endDate: day(v.endDate),
-      trip: str(v.trip), note: str(v.note), cost: num(v.cost), odo: num(v.odo), lat: coord(v.lat, 90), lng: coord(v.lng, 180),
-      thumb: isImg(v.thumb) ? v.thumb : '', photoCount: photoCount.get(v.id) || 0,
-    }));
-    return { charges, maint, receipts, visits, photos, skipped: d.charges.length - charges.length + rawVisits.length - visits.length };
+    const arr = (v) => (Array.isArray(v) ? v : []);
+    const receipts = arr(d.receipts).filter((x) => x && okId(x.id) && isImg(x.data)).map((x) => ({ id: x.id, data: x.data }));
+    const photos = arr(d.photos).filter((p) => p && okId(p.id) && Array.isArray(p.data)).map((p) => ({ id: p.id, data: p.data.filter(isImg) }));
+    const withImg = new Set(receipts.map((x) => x.id)), count = new Map(photos.map((p) => [p.id, p.data.length]));
+    // ชื่อไฟล์รูปคำนวณใหม่ตอนซิงก์ เพราะรูปในไฟล์คือของจริง
+    const charges = cleanAll('charges', d.charges).map((c) => ({ ...c, receiptFile: '', hasReceipt: withImg.has(c.id) }));
+    const visits = cleanAll('visits', d.visits).map((v) => ({ ...v, photoFiles: [], photoCount: count.get(v.id) || 0 }));
+    return { charges, receipts, visits, photos, skipped: d.charges.length - charges.length + arr(d.visits).length - visits.length };
+  }
+
+  // ---------- ซิงก์ ----------
+  const SYNC_KINDS = ['charges', 'visits'];
+  const byId = (a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+  function parseSync(text) {
+    const d = JSON.parse(text);
+    if (!d || d.app !== 'ora5-sync') throw new Error('ไฟล์ข้อมูลใน repo ไม่ใช่ของแอปนี้');
+    if (d.version !== 1) throw new Error('ข้อมูลใน repo มาจากแอปรุ่นใหม่กว่า อัปเดตแอปก่อน');
+    const tombs = (Array.isArray(d.tombs) ? d.tombs : []).filter((t) => t && /^(charges|visits):./.test(t.id) && numOr(t.at) !== null).map((t) => ({ id: t.id, at: t.at }));
+    return { charges: cleanAll('charges', d.charges), visits: cleanAll('visits', d.visits), tombs };
+  }
+  const syncText = (m) => JSON.stringify({ app: 'ora5-sync', version: 1, charges: m.charges, visits: m.visits, tombs: m.tombs }, null, 1);
+  // รวมทีละรายการ: แก้ล่าสุดชนะ การลบก็นับเป็นการแก้ ข้อมูลตัวอย่างไม่ซิงก์
+  function mergeSync(local, remote) {
+    const tomb = new Map();
+    for (const t of [...local.tombs, ...remote.tombs]) tomb.set(t.id, Math.max(t.at, tomb.get(t.id) ?? 0));
+    const out = { toLocal: { charges: [], visits: [], del: [] } };
+    for (const kind of SYNC_KINDS) {
+      const L = new Map(cleanAll(kind, local[kind]).filter((x) => !x.id.startsWith('demo-')).map((x) => [x.id, x]));
+      const R = new Map(remote[kind].map((x) => [x.id, x]));
+      out[kind] = [];
+      for (const id of new Set([...L.keys(), ...R.keys()])) {
+        const l = L.get(id), x = R.get(id);
+        const win = !l || (x && x.updatedAt > l.updatedAt) ? x : l;
+        if ((tomb.get(kind + ':' + id) ?? -1) >= win.updatedAt) { if (l) out.toLocal.del.push([kind, id]); continue; }
+        out[kind].push(win);
+        if (win === x) out.toLocal[kind].push(x);
+      }
+      out[kind].sort(byId);
+    }
+    out.tombs = [...tomb].map(([id, at]) => ({ id, at })).sort(byId);
+    return out;
+  }
+
+  // ---------- วิเคราะห์การชาร์จ ----------
+  const minutesOf = (c) => (c.end ? Math.round((Date.parse(c.end) - Date.parse(c.date)) / 6e4) : null);
+  function avgKw(c) {
+    const m = minutesOf(c);
+    return m >= 3 && c.kwh > 0 ? c.kwh / (m / 60) : null;
+  }
+  const savedOf = (c) => (has(c.listPrice) && has(c.cost) && c.listPrice > c.cost ? c.listPrice - c.cost : 0);
+  // กำลังไฟเฉลี่ยต่อสถานี เร็วไปช้า
+  function speedRank(charges) {
+    const g = new Map();
+    for (const c of charges) {
+      if (avgKw(c) === null) continue;
+      const name = c.station || c.provider;
+      if (!name) continue;
+      const k = JSON.stringify([c.provider, c.station]);
+      const x = g.get(k) || { name, provider: c.provider, kwh: 0, min: 0, count: 0 };
+      x.kwh += c.kwh; x.min += minutesOf(c); x.count++;
+      g.set(k, x);
+    }
+    return [...g.values()].map((x) => ({ ...x, kw: x.kwh / (x.min / 60) })).sort((a, b) => b.kw - a.kw);
+  }
+  // ไฟที่ซื้อเข้าแบตกี่ส่วน ใช้เฉพาะครั้งที่แบตเพิ่มพอให้ % ที่ปัดเศษไม่ทำให้เพี้ยน
+  function batteryShare(charges, packKwh) {
+    const ok = charges.filter((c) => c.kwh > 0 && has(c.socBefore) && has(c.socAfter) && c.socAfter - c.socBefore >= 20);
+    if (!ok.length) return null;
+    const share = ok.reduce((a, c) => a + ((c.socAfter - c.socBefore) / 100) * packKwh, 0) / ok.reduce((a, c) => a + c.kwh, 0);
+    return { share, count: ok.length, plausible: share >= 0.6 && share <= 1.05 };
   }
 
   // ---------- อ่านใบเสร็จ ----------
@@ -362,6 +418,43 @@
       if (time) out.time = time;
     }
 
+    // เวลาจบ ใช้คิดกำลังไฟเฉลี่ย
+    if (out.day && out.time) {
+      const i = tight.findIndex((t, n) => (/ส[ิีึื]?้?นสุด|end|stop|finish/.test(t)) && !/แบต|battery|soc/.test(t) && findTime(lines[n]));
+      if (i >= 0) {
+        const f = findDay(lines[i], today), time = findTime(f ? lines[i].slice(f.end) : lines[i]);
+        const end = time && (f && f.day ? f.day : out.day) + 'T' + time, start = out.day + 'T' + out.time;
+        if (end && end > start && Date.parse(end) - Date.parse(start) < 864e5) out.end = end;
+      }
+    }
+    // ราคาก่อนลด
+    if (out.cost) {
+      const MONEY = new RegExp('(' + NUM + ')', 'g');
+      for (let i = 0; i < lines.length; i++) {
+        const nums = (lines[i].match(MONEY) || []).filter((s) => /\.\d\d/.test(s)).map(val), n = nums[nums.length - 1];
+        if (!n) continue;
+        if (/chargingprice|chargingfee|ราคาก่อนส่วนลด|ราคาเต็ม/.test(tight[i]) && n > out.cost && n < out.cost * 10) { out.listPrice = n; break; }
+        if (/ส่วนลด|discount/.test(tight[i]) && n < 5000) { out.listPrice = Math.round((out.cost + n) * 100) / 100; break; }
+      }
+    }
+    // เลขอ้างอิงและรหัสตู้
+    const code = (re, min, digits) => {
+      const i = tight.findIndex((t) => re.test(t));
+      const m = i < 0 ? null : (lines[i].match(/[A-Z0-9][A-Z0-9-]{3,}/gi) || []).filter((s) => s.length >= min && (s.match(/\d/g) || []).length >= digits).pop();
+      return m || '';
+    };
+    const ref = code(/referralpayment|refno|referenceno|receiptno|transaction(?:id|no)|เลขที่ใบเสร็จ|เลขที่รายการ|เลขที่อ้างอิง|หมายเลขอ้างอิง/, 8, 4);
+    if (ref) out.ref = ref;
+    const box = code(/(?:รหัส|หมายเลข)(?:หัวชาร|เครื่องชาร|ตู้)|charger(?:id|no|code)|evseid/, 5, 1);
+    if (box) out.charger = box;
+    // ช่วงค่าไฟ ดูว่าหน่วยไฟไปอยู่ช่วงไหน
+    const used2 = { on: 0, off: 0 };
+    lines.forEach((l, i) => {
+      const m = /^(off|on)?-?peak/.exec(tight[i]), e = l.match(new RegExp('(' + NUM + ')\\s*(?:k\\s?w\\.?\\s?h|หน่วย)', 'i'));
+      if (m && e) used2[m[1] === 'off' ? 'off' : 'on'] += val(e[1]);
+    });
+    if (used2.on > 0 !== used2.off > 0) out.peak = used2.on > 0 ? 'on' : 'off';
+
     // แบตก่อน–หลัง แบบช่วง เช่น 20% → 80% หรือแยกบรรทัดที่มีป้ายชื่อ
     const all = lines.join('\n');
     const soc = all.match(/(?<![\d.])(\d{1,3})\s*%[^\d\n]{1,6}(\d{1,3})\s*%/);
@@ -415,5 +508,5 @@
     return out;
   }
 
-  return { has, monthOf, byDate, isPending, parseNum, shiftMonth, summarize, distanceStats, monthlySeries, rankBy, frequentPlaces, currentOdo, odoConflict, addMonths, maintStatus, toCSV, parseBackup, KINDS, lastDay, nightsOf, visitOrder, trips, landmarks, visitsCSV, parseReceipt, niceTicks };
+  return { has, monthOf, byDate, isPending, parseNum, shiftMonth, shiftDay, summarize, distanceStats, monthlySeries, rankBy, frequentPlaces, currentOdo, odoConflict, toCSV, parseBackup, parseSync, syncText, mergeSync, minutesOf, avgKw, savedOf, speedRank, batteryShare, KINDS, lastDay, nightsOf, visitOrder, trips, landmarks, visitsCSV, parseReceipt, niceTicks };
 });

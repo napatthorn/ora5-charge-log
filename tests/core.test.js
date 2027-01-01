@@ -58,16 +58,6 @@ test('เตือนเลขไมล์ที่ขัดกับราย�
   assert.equal(C.odoConflict(list, ch('2027-01-05', { odo: 1500 })), null);
 });
 
-test('สถานะบำรุงรักษาตามกม.และเวลา', () => {
-  const m = { everyKm: 10000, everyMonths: 6, lastKm: 5000, lastDate: '2026-08-31' };
-  assert.equal(C.addMonths('2026-08-31', 6), '2027-02-28');
-  assert.equal(C.maintStatus(m, 9000, '2027-01-01').state, 'ok');
-  assert.equal(C.maintStatus(m, 14500, '2027-01-01').state, 'soon');
-  assert.equal(C.maintStatus(m, 15000, '2027-01-01').state, 'due');
-  assert.equal(C.maintStatus(m, 9000, '2027-03-01').state, 'due');
-  assert.equal(C.maintStatus({ everyKm: 10000 }, 9000, '2027-01-01').state, 'unset');
-});
-
 test('CSV มี BOM, ใส่เครื่องหมายคำพูด และกันสูตร', () => {
   const csv = C.toCSV([ch('2027-01-01', { station: 'A, "B"', note: '=1+1', kwh: 10, cost: 75 })]);
   assert.ok(csv.startsWith('\uFEFF'));
@@ -118,7 +108,7 @@ test('สถานที่เดิมรวมเป็นแห่งเด�
 });
 
 test('ไฟล์สำรองเก็บการเดินทางครบ และทิ้งรูปที่ไม่ใช่รูป', () => {
-  const v = visit('2027-01-01', { lat: 14.4, lng: 101.3, photoCount: 2 });
+  const v = visit('2027-01-01', { lat: 14.4, lng: 101.3 });
   const b = C.parseBackup(JSON.stringify({ app: 'ora5-charge-log', charges: [], visits: [v, { id: 'q' }], photos: [{ id: v.id, data: ['data:image/jpeg;base64,AAAA', 'http://x'] }] }));
   assert.equal(b.visits[0].lat, 14.4);
   assert.equal(b.visits[0].photoCount, 1);
@@ -158,14 +148,51 @@ test('EleXA: หักส่วนลดแล้ว ไม่หยิบเล
   const t = '๑เอมค\nReferral Payment   10301690101000001\nno.\nCharging Station   สถานีบริการน้้ามัน PT\nตัวอย่าภง 3\nStart Charging   05 Nov 2026 08:10\nEnd Charging   05 Nov 2026 08:30\nKWh   20.5000 kWh\nCharging price   153.75 baht\nPayment Method   My Credit\nTotal   103.75 baht';
   const a = R(t);
   assert.deepEqual([a.provider, a.cost, a.kwh, a.day, a.time, a.station], ['Elexa', 103.75, 20.5, '2026-11-05', '08:10', 'สถานีบริการน้ำมัน PT ตัวอย่าภง 3']);
+  assert.deepEqual([a.end, a.listPrice, a.ref], ['2026-11-05T08:30', 153.75, '10301690101000001']);
   const old = (s) => [ch('2026-10-01', { provider: 'Elexa', station: s })];
   assert.equal(R(t, old('สถานีบริการน้ำมัน PT ตัวอย่าง 3')).station, 'สถานีบริการน้ำมัน PT ตัวอย่าง 3');
   assert.match(R(t, old('สถานีบริการน้ำมัน PT ตัวอย่าง 7')).station, /3$/);
 });
 test('PEA: แบตแยกบรรทัด ปัดเศษสตางค์ และไม่ใช้ราคาต่อหน่วย', () => {
   const r = R('รหัสหัวชาร์จ : T00\n00:30:00  20.123 kWh @8118.726\nเวลาในการชาร์จ หน่วยที่ได้รับ ค่าบริการ\nวันเวลาเริ่มการชาร์จ 2026-11-02 10:20:50\nวันเวลาสิ้นสุดการชาร์จ 2026-11-02 10:50:01\nแบตเตอรี่ก่อนชาร์จ 40%\nแบตเตอรี่สิ้นสุดชาธ์จ 75%\nกําลังไฟฟ้า 50 kW\nวิธีการสั่งชาร์จ VOLTA Mobile app\nอัตราค่าใช้บริการ 5.9 บาท/หน่วย\nPeak 0 หน่วย 0บาท\nOff-Peak 20.123 หน่วย 118.726 บาท');
-  assert.deepEqual(r, { kwh: 20.123, cost: 118.73, day: '2026-11-02', time: '10:20', socBefore: 40, socAfter: 75, provider: 'PEA VOLTA' });
+  assert.deepEqual(r, { kwh: 20.123, cost: 118.73, day: '2026-11-02', time: '10:20', end: '2026-11-02T10:50', peak: 'off', socBefore: 40, socAfter: 75, provider: 'PEA VOLTA' });
 });
 test('หน้าโปรไฟล์ที่มียอดเครดิตไม่ถูกมองเป็นใบเสร็จ', () => {
   assert.deepEqual(R('Total Green Charged 0.0000 KWH\nReduce CO, 38.3897 KgCO,\n: 100.24 baht\nMy Credit\nTop Up'), {});
+});
+
+test('Spark: เวลาจบที่สระเพี้ยน รหัสตู้ และช่วง On-peak', () => {
+  const a = R('หมายเลขเครื่องชาร์จ SPKTESTJCD009\nเวลาเริ่มต้น 10/11/2026, 13:28:41\nเวลาทีสืนสุด 10/11/2026, 13:43:32\nหน่วยพลังงานทีชาร์จแล้ว 20.00 kWh\nOn-peak 7.90 20.00 kWh B158.00\nOff-peak 7.90 0.00 kWh Bo\nยอดรวมทังสิน 8158.00');
+  assert.deepEqual([a.end, a.charger, a.peak, a.cost, a.provider], ['2026-11-10T13:43', 'SPKTESTJCD009', 'on', 158, 'Spark EV']);
+});
+test('กำลังไฟเฉลี่ย ส่วนลด และสัดส่วนไฟเข้าแบต', () => {
+  const c = ch('2026-12-01', { end: '2026-12-01T10:30', kwh: 25, cost: 100, listPrice: 150, socBefore: 50, socAfter: 90, station: 'S' });
+  assert.equal(C.avgKw(c), 50);
+  assert.equal(C.savedOf(c), 50);
+  assert.equal(C.speedRank([c, ch('2026-12-02', { kwh: 9 })]).length, 1);
+  assert.equal(C.batteryShare([c], 58.3).share.toFixed(3), '0.933');
+  assert.equal(C.batteryShare([ch('2026-12-01', { kwh: 5, socBefore: 50, socAfter: 58 })], 58.3), null);
+});
+const sy = (o) => ({ charges: [], visits: [], tombs: [], ...o });
+test('ซิงก์: แก้ล่าสุดชนะ ไม่มีข้อมูลหายเมื่อสองเครื่องเพิ่มคนละรายการ', () => {
+  const a = { ...ch('2026-12-01'), id: 'a', cost: 1, updatedAt: 10 }, b = { ...ch('2026-12-02'), id: 'b', updatedAt: 5 };
+  const remote = C.parseSync(C.syncText(sy({ charges: [{ ...a, cost: 2, updatedAt: 20 }] })));
+  const m = C.mergeSync(sy({ charges: [a, b, { ...b, id: 'demo-1' }] }), remote);
+  assert.deepEqual(m.charges.map((x) => [x.id, x.cost]), [['a', 2], ['b', null]]);
+  assert.deepEqual(m.toLocal.charges.map((x) => x.id), ['a']);
+  const again = C.mergeSync(sy({ charges: m.charges }), C.parseSync(C.syncText(m)));
+  assert.equal(C.syncText(again), C.syncText(m));
+  assert.equal(again.toLocal.charges.length, 0);
+});
+test('ซิงก์: การลบไปถึงอีกเครื่อง แต่แก้หลังลบจะกลับมา', () => {
+  const a = { ...ch('2026-12-01'), id: 'a', updatedAt: 10 };
+  const m = C.mergeSync(sy({ charges: [a] }), sy({ tombs: [{ id: 'charges:a', at: 15 }] }));
+  assert.deepEqual([m.charges.length, m.toLocal.del], [0, [['charges', 'a']]]);
+  assert.equal(C.mergeSync(sy({ charges: [{ ...a, updatedAt: 16 }] }), sy({ tombs: [{ id: 'charges:a', at: 15 }] })).charges.length, 1);
+});
+test('ซิงก์: เครื่องใหม่ที่ว่างเปล่าดึงข้อมูลกลับ ไม่ลบของเดิม', () => {
+  const a = { ...ch('2026-12-01'), id: 'a', updatedAt: 10 };
+  const m = C.mergeSync(sy(), C.parseSync(C.syncText(sy({ charges: [a] }))));
+  assert.deepEqual([m.charges.length, m.toLocal.charges.length], [1, 1]);
+  assert.throws(() => C.parseSync('{"app":"x"}'));
 });
