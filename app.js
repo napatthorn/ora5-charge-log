@@ -39,6 +39,10 @@
 
   // ---------- หน้าจอ ----------
   function render() {
+    // หน้าเดินทางเป็นแบบกรอกเอง จึงแสดงเฉพาะคนที่มีบันทึกเดิม จนกว่าจะมีข้อมูลจากรถเข้ามาเอง
+    const travel = S.visits.length > 0;
+    if (S.tab === 'travel' && !travel) S.tab = 'home';
+    $('[data-tab=travel]').hidden = !travel;
     document.querySelectorAll('[data-tab]').forEach((b) => b.dataset.tab === S.tab ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'));
     $('#view').innerHTML = { home: viewHome, list: viewList, travel: viewTravel, data: viewData }[S.tab]();
     if (S.tab === 'home') drawChart();
@@ -236,9 +240,6 @@
       <a href="${esc(mapUrl(v))}" target="_blank" rel="noopener noreferrer">${has(v.lat) ? 'เปิดตำแหน่งในแผนที่' : 'ค้นชื่อนี้ในแผนที่'}</a></div></li>`;
   }
   function viewTravel() {
-    if (!S.visits.length) return `<div class="card empty"><div class="stack"><h1>ยังไม่มีบันทึกการเดินทาง</h1>
-      <p class="muted">เก็บที่เที่ยว ที่พัก และร้านที่แวะ พร้อมรูปกับเรื่องราว ใส่ชื่อทริปเดียวกัน แล้วแอปจะรวมค่าใช้จ่ายและค่าชาร์จของทริปให้</p>
-      <button class="primary" data-act="newVisit">บันทึกสถานที่</button></div></div>`;
     return `<div class="stack"><div class="row"><h1>การเดินทาง</h1><button class="primary" data-act="newVisit">บันทึกสถานที่</button></div>${demoNotice()}
       <div class="seg" role="group" aria-label="มุมมอง" style="justify-self:start">${seg('travelBy', 'trips', 'ตามทริป')}${seg('travelBy', 'places', 'ตามสถานที่')}</div>
       ${S.travelBy === 'trips' ? tripList() : `<input class="search" id="search" type="search" aria-label="ค้นหาสถานที่" placeholder="ค้นหาชื่อ ทริป หรือบันทึก" value="${esc(S.query)}"><section class="card" id="placeList">${placeList()}</section>`}</div>`;
@@ -333,14 +334,14 @@
     }
     return `<section class="card stack"><h2>สำรองอัตโนมัติ</h2>
       <p>${S.syncing ? 'กำลังสำรอง' : S.syncError ? `<span class="error">${esc(S.syncError)}</span>` : c.last ? `เรียบร้อย ล่าสุด ${esc(new Date(c.last).toLocaleString('th-TH', { dateStyle: 'medium', timeStyle: 'short' }))}` : 'ยังไม่เคยสำรอง'}</p>
-      <p class="muted">เก็บที่ ${esc(c.repo)} ทั้งรายการชาร์จ การเดินทาง และรูป รูปที่ลบในแอปยังอยู่ในประวัติของ repo</p>
+      <p class="muted">เก็บที่ ${esc(c.repo)} ทั้งรายการชาร์จ เลขไมล์ และรูป รูปที่ลบในแอปยังอยู่ในประวัติของ repo</p>
       <div class="row" style="justify-content:flex-start"><button class="btn" data-act="syncNow" ${S.syncing ? 'disabled' : ''}>สำรองตอนนี้</button><button class="link danger" data-act="syncOff">เลิกเชื่อม</button></div></section>`;
   }
   const oldReceipts = () => S.charges.filter((c) => c.hasReceipt && !c.rescanned && !c.end && !isDemo(c));
   function viewData() {
     const old = oldReceipts().length;
     return `<div class="stack"><h1>ข้อมูลของคุณ</h1>
-      <p class="muted">การชาร์จ ${fmt(S.charges.length)} รายการ และสถานที่ ${fmt(S.visits.length)} บันทึก</p>
+      <p class="muted">การชาร์จ ${fmt(S.charges.length)} รายการ${S.visits.length ? ` และสถานที่ ${fmt(S.visits.length)} บันทึก` : ''}</p>
       ${syncCard()}
       ${old ? `<section class="card stack"><h2>เติมข้อมูลจากใบเสร็จเดิม</h2><p class="muted">มี ${old} ใบที่บันทึกก่อนแอปรู้จักเวลาจบ ส่วนลด และรหัสตู้ แอปจะอ่านซ้ำและเติมเฉพาะช่องที่ว่าง ไม่แก้ยอดเงินหรือ kWh</p><div><button class="btn" data-act="rescan">อ่านใบเสร็จเดิมอีกครั้ง</button></div></section>` : ''}
       <section class="card stack"><h2>ไฟล์สำรอง</h2>
@@ -348,7 +349,7 @@
         <div class="row" style="justify-content:flex-start"><button class="btn" data-act="backup">บันทึกไฟล์สำรอง</button>
         <label class="btn">นำเข้าไฟล์สำรอง<input id="restoreInput" class="sr" type="file" accept=".json,application/json"></label></div></section>
       <section class="card stack"><h2>ส่งออก CSV</h2><p class="muted">เปิดใน Excel หรือ Google Sheets ได้</p>
-        <div class="row" style="justify-content:flex-start"><button class="btn" data-act="csvAll">ทั้งหมด</button><button class="btn" data-act="csvMonth">เฉพาะ${monthLong(S.month)}</button><button class="btn" data-act="csvVisits">การเดินทาง</button></div></section></div>`;
+        <div class="row" style="justify-content:flex-start"><button class="btn" data-act="csvAll">ทั้งหมด</button><button class="btn" data-act="csvMonth">เฉพาะ${monthLong(S.month)}</button>${S.visits.length ? '<button class="btn" data-act="csvVisits">การเดินทาง</button>' : ''}</div></section></div>`;
   }
 
   // ---------- ซิงก์ ----------
@@ -639,16 +640,6 @@
     }
     return out;
   }
-  function demoVisits() {
-    const day = (n) => { const d = new Date(Date.now() - n * 864e5); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
-    const mk = (i, o) => ({ id: 'demo-v' + i, endDate: '', trip: 'เขาใหญ่ (ตัวอย่าง)', cost: null, odo: null, lat: null, lng: null, thumb: '', photoCount: 0, note: '', ...o });
-    return [
-      mk(1, { name: 'อุทยานแห่งชาติเขาใหญ่', kind: 'sight', date: day(20), cost: 120, note: 'ไปถึงเช้า อากาศเย็น ควรชาร์จให้พอก่อนขึ้นเขา' }),
-      mk(2, { name: 'ที่พักปากช่อง', kind: 'stay', date: day(20), endDate: day(18), cost: 3200 }),
-      mk(3, { name: 'ร้านข้าวริมทาง', kind: 'food', date: day(18), cost: 340 }),
-      mk(4, { name: 'อุทยานแห่งชาติเขาใหญ่', kind: 'sight', date: day(150), trip: '', cost: 120 }),
-    ];
-  }
 
   // ---------- เหตุการณ์ ----------
   const find = (arr, el) => arr.find((x) => x.id === el.dataset.id);
@@ -682,7 +673,7 @@
     syncNow: () => syncNow(),
     syncOff: async () => { if (!confirm('เลิกเชื่อมกับ GitHub? ข้อมูลในเครื่องและใน repo ยังอยู่ แต่จะไม่สำรองอัตโนมัติ')) return; await Sync.disconnect(); S.syncError = ''; await reload(); },
     rescan: () => rescan(),
-    demo: async () => { await DB.write([...demoData().map((c) => ['charges', 'put', c]), ...demoVisits().map((v) => ['visits', 'put', v])]); S.tab = 'home'; S.month = Core.monthOf(demoData().at(-1)); await reload(); },
+    demo: async () => { await DB.write(demoData().map((c) => ['charges', 'put', c])); S.tab = 'home'; S.month = Core.monthOf(demoData().at(-1)); await reload(); },
     clearDemo: async () => {
       await DB.write([...S.charges.filter(isDemo).flatMap((c) => [['charges', 'delete', c.id], ['receipts', 'delete', c.id]]),
         ...S.visits.filter(isDemo).flatMap((v) => [['visits', 'delete', v.id], ['photos', 'delete', v.id]])]);

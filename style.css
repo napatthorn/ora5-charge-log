@@ -92,6 +92,8 @@ th{font-weight:500;color:var(--ink2)}
 .nav{position:fixed;inset:auto 0 0;z-index:5;background:var(--card);border-top:1px solid var(--line);display:grid;grid-template-columns:repeat(2,1fr) 1.25fr repeat(2,1fr);align-items:end;padding:6px max(6px,calc((100vw - 560px)/2)) calc(6px + env(safe-area-inset-bottom))}
 .nav button{display:grid;justify-items:center;gap:2px;font-size:.78rem;font-weight:500;color:var(--ink2);border-radius:12px;padding:5px 0;line-height:1.3}
 .nav svg,.scanbtn svg{width:25px;height:25px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linejoin:round;stroke-linecap:round}
+.nav button[hidden]{display:none}
+.nav:has([data-tab=travel][hidden]){grid-template-columns:repeat(2,1fr) 1.25fr 2fr}
 .nav button[aria-current]{color:var(--accent-btn);font-weight:700}
 @media (prefers-color-scheme:dark){.nav button[aria-current]{color:#4fd0b6}}
 .nav .add{color:var(--ink);font-weight:650}
