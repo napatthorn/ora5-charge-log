@@ -116,9 +116,26 @@
   </form>
 </dialog>
 
+<dialog id="holoDlg" aria-labelledby="holoTitle">
+  <header><h2 id="holoTitle">สภาพรถ</h2><button type="button" class="link" data-act="close">ปิด</button></header>
+  <div class="holobox"><canvas id="holo" role="img" aria-label="ภาพรถ 3 มิติพร้อมลมยางแต่ละล้อ ลากเพื่อหมุน"></canvas><div id="holoTags"></div></div>
+  <div class="body" id="holoInfo"></div>
+</dialog>
+
+<dialog id="shareDlg" aria-labelledby="shareTitle">
+  <header><h2 id="shareTitle">แชร์เป็นรูป</h2><button type="button" class="link" data-act="close">ปิด</button></header>
+  <div class="body">
+    <div class="row"><div class="seg" role="group" aria-label="แบบรูป"><button type="button" data-act="shareSet" data-share="style" data-v="poster">โปสเตอร์</button><button type="button" data-act="shareSet" data-share="style" data-v="slip">ใบเสร็จ</button></div>
+    <div class="seg" role="group" aria-label="ช่วงเวลา"><button type="button" data-act="shareSet" data-share="scope" data-v="all">ทั้งหมด</button><button type="button" data-act="shareSet" data-share="scope" data-v="month">เดือนที่เลือก</button></div></div>
+    <p class="muted" id="shareNote"></p><img id="shareImg" alt="ตัวอย่างรูปที่จะแชร์">
+  </div>
+  <footer><button type="button" class="primary" id="shareSend" data-act="shareSend">แชร์หรือบันทึกรูป</button></footer>
+</dialog>
+
 <div id="toast" role="status"></div>
 <div id="tip" aria-hidden="true"></div>
 <script src="core.js"></script>
+<script src="art.js"></script>
 <script src="ocr.js"></script>
 <script src="db.js"></script>
 <script src="sync.js"></script>

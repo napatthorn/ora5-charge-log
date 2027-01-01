@@ -48,7 +48,7 @@
     if (S.tab === 'travel' && !S.visits.length) S.tab = 'car';
     document.querySelectorAll('.nav [data-tab]').forEach((b) => b.dataset.tab === S.tab ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'));
     $('#view').innerHTML = { home: viewHome, list: viewList, car: viewCar, report: viewReport, travel: viewTravel, data: viewData }[S.tab]();
-    if (S.tab === 'home') drawChart();
+    if (S.tab === 'home') { drawChart(); S.drove = true; }
     if (S.tab === 'car') loadShapes();
     mountMap();
     if (S.samples.length) loadGeo();
@@ -109,6 +109,14 @@
     const d = Core.distanceStats(S.charges, { odos: S.odos, month, pack: BATTERY_KWH, share: b?.plausible ? Math.min(1, b.share) : 0.92 });
     return d && d.km >= 100 ? d : null; // ระยะสั้นกว่านี้ % แบตที่ปัดเศษทำให้ตัวเลขเพี้ยน
   }
+  const carColor = () => { const c = localStorage.getItem('carColor'); return Object.hasOwn(Art.COLORS, c) ? c : 'mint'; };
+  const nowHour = () => new Date().getHours() + new Date().getMinutes() / 60;
+  // ลิงก์ไปที่ชาร์จ: รู้พิกัดนำทางตรง ไม่รู้ค้นด้วยชื่อ (ชื่อสถานีไปที่ Google เมื่อกดเท่านั้น)
+  function goUrl(c) {
+    if (has(c.lat)) return `https://www.google.com/maps/dir/?api=1&travelmode=driving&destination=${c.lat},${c.lng}`;
+    return c.station && c.provider !== Core.HOME ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent([c.provider, c.station].filter(Boolean).join(' '))}` : '';
+  }
+  const goIcon = (c, name) => (goUrl(c) ? `<a class="go" href="${esc(goUrl(c))}" target="_blank" rel="noopener noreferrer" aria-label="เปิด ${esc(name)} ใน Google Maps"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.500 21.500 12 12 21.500 2.500 12zM9 15v-3.500h5M12 9l2.500 2.500L12 14"/></svg></a>` : '');
   const isDemo = (x) => x.id.startsWith('demo-');
   const demoNotice = () => [...S.charges, ...S.visits].some(isDemo)
     ? '<div class="notice row"><span>กำลังแสดงข้อมูลตัวอย่าง ไม่ใช่ข้อมูลจริง</span><button class="link" data-act="clearDemo">ลบข้อมูลตัวอย่าง</button></div>' : '';
@@ -117,6 +125,7 @@
   const installNotice = () => navigator.standalone === false
     ? '<div class="notice">เพิ่มแอปไปยังหน้าจอโฮมก่อนเริ่มกรอก: กดปุ่มแชร์ของ Safari แล้วเลือก "เพิ่มไปยังหน้าจอโฮม" ข้อมูลที่กรอกใน Safari จะไม่ตามไปในแอป</div>' : '';
   const emptyState = () => `<div class="stack">${installNotice()}<div class="card empty"><div class="stack">
+    <svg class="hello" viewBox="0 0 320 132" aria-hidden="true">${Art.car(carColor())}</svg>
     <h1>ยังไม่มีประวัติการชาร์จ</h1>
     <p class="muted">เลือกรูปใบเสร็จหรือภาพหน้าจอจากแอปชาร์จ แล้วแอปจะอ่านและกรอกให้ หรือจะพิมพ์เองก็ได้</p>
     <button class="primary" data-act="new">บันทึกการชาร์จ</button>
@@ -133,10 +142,10 @@
     const saved = inMonth.reduce((a, c) => a + Core.savedOf(c), 0);
     const guess = bestPerKm(), perKm = d && d.perKm !== null ? num(d.perKm) : guess ? roughly(guess) + fmt(guess.perKm, 2) : '–';
     const kmNote = d && d.perKm !== null ? `จาก ${fmt(d.km)} กม.` : guess ? (guess.real ? 'เฉลี่ยทั้งหมด' : 'ค่าประมาณ') : 'รอค่าใช้จ่ายและ kWh';
-    return `<div class="stack"><div class="row"><h1>ORA 5</h1><button class="icon" data-tab="data" aria-label="ตั้งค่าและข้อมูล"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg></button></div>${installNotice()}${demoNotice()}
+    return `<div class="stack">${sceneCard()}${installNotice()}${demoNotice()}
       ${!S.sync && S.charges.some((c) => !isDemo(c)) ? '<div class="notice row"><span>ข้อมูลอยู่ในเครื่องนี้เครื่องเดียว</span><button class="link" data-tab="data">ตั้งค่าสำรองอัตโนมัติ</button></div>'
         : S.sync && S.syncError ? `<div class="notice row"><span>ยังไม่ได้สำรอง: ${esc(S.syncError)}</span><button class="link" data-tab="data">ดู</button></div>` : ''}
-      ${carCard()}${waiting().length ? `<div class="notice row"><span>รถชาร์จแล้ว ${waiting().length} ครั้ง รอใบเสร็จ</span><button class="link" data-tab="list">ดู</button></div>` : ''}<section class="card hero">
+      ${waiting().length ? `<div class="notice row"><span>รถชาร์จแล้ว ${waiting().length} ครั้ง รอใบเสร็จ</span><button class="link" data-tab="list">ดู</button></div>` : ''}<section class="card hero sign">
       <div class="monthbar">
         <button data-act="prevMonth" aria-label="เดือนก่อนหน้า">‹</button>
         <h2>${monthLong(S.month)}</h2>
@@ -153,7 +162,7 @@
           <div><dt>ต่อกิโลเมตร</dt><dd>${perKm}<small>${perKm === '–' ? kmNote : 'บาท ' + kmNote}</small></dd></div>
         </dl>
         ${d && d.kwhPer100 !== null ? `<p class="muted">ใช้ไฟประมาณ ${fmt(d.kwhPer100, 1)} kWh ต่อ 100 กม.</p>` : ''}
-        <div><button class="btn" data-act="share">แชร์สรุปเดือนนี้</button></div>
+        <div><button class="btn" data-act="sharePic">ทำโปสเตอร์แชร์</button></div>
       </section>
       ${driveCard()}
       <div class="stack cols">
@@ -170,7 +179,7 @@
           ${ranking(S.rankScope === 'all' ? S.charges : inMonth)}
         </section>
       </div>
-      ${speedCard()}</div>`;
+      </div>`;
   }
   const seg = (key, val, label) => `<button data-set="${key}" data-val="${val}" aria-pressed="${S[key] === val}">${label}</button>`;
 
@@ -189,7 +198,7 @@
         : `<p class="muted">คิดจาก ${fmt(d.km)} กม.</p>`)
       : `${guess ? head(guess.perKm, 'ราว ') + `<p class="muted">ค่าประมาณ: รถใช้ไฟ ${CAR_KWH100} kWh ต่อ 100 กม. ตามผู้ผลิต คูณราคาที่คุณจ่ายจริงเฉลี่ย ${fmt(guess.rate, 2)} บาท/kWh รวมไฟที่หายระหว่างชาร์จแล้ว</p>` : ''}
         <p>${auto ? `เก็บระยะจากรถได้ ${fmt(gone)} กม. ครบราว 50 กม. แล้วตัวเลขจะเปลี่ยนเป็นค่าจริงเอง` : 'เชื่อมรถแล้วตัวเลขจะเปลี่ยนเป็นค่าจริงเอง'}</p>`;
-    return `<section class="card stack"><div class="row"><h2>วิ่งกิโลละเท่าไร</h2>${last !== null ? `<span class="muted">เลขไมล์ ${fmt(last)} กม.</span>` : ''}</div>${body}</section>`;
+    return `<section class="card stack perkm"><div class="row"><h2>วิ่งกิโลละเท่าไร</h2>${last !== null ? `<span class="muted">เลขไมล์ ${fmt(last)} กม.</span>` : ''}</div>${guess ? `<svg class="stone" viewBox="0 0 70 98" aria-hidden="true">${Art.stone(35, 92, 1, 'กม.ละ', fmt(guess.perKm, 2))}</svg>` : ''}<div class="stack">${body}</div></section>`;
   }
 
   function speedCard() {
@@ -253,7 +262,7 @@
     const where = !c.station && !c.auto && has(c.lat) && placeLabel(c);
     const meta = [where, dayLabel(c.date) + ' ' + c.date.slice(11), has(c.kwh) && num(c.kwh) + ' kWh',
       has(c.socBefore) && has(c.socAfter) && `${num(c.socBefore)}→${num(c.socAfter)}%`, Core.chargeKind(c) && `${Core.chargeKind(c)}${c.auto ? '' : ' ' + fmt(Core.avgKw(c)) + ' kW'}`, c.auto && 'ประมาณจาก % แบต', Core.savedOf(c) && 'ลด ' + num(Core.savedOf(c)), has(c.odo) && num(c.odo) + ' กม.'].filter(Boolean).join(' · ');
-    return `<li><button class="entry charge" data-act="edit" data-id="${esc(c.id)}"><span class="av" aria-hidden="true">${esc((c.provider || '?').replace(/^ชาร์จที่/, '').slice(0, 2))}</span><span class="title">${esc(title)}</span>
+    return `<li class="withgo">${goIcon(c, title) || `<span class="av" aria-hidden="true">${esc((c.provider || '?').replace(/^ชาร์จที่/, '').slice(0, 2))}</span>`}<button class="entry charge" data-act="edit" data-id="${esc(c.id)}"><span class="title">${esc(title)}</span>
       <span class="amt">${has(c.cost) ? fmt(c.cost, Number.isInteger(c.cost) ? 0 : 2) + ' บาท' : ''} ${pend ? '<span class="tag">กรอกต่อ</span>' : ''}</span>
       <span class="muted">${esc(meta)}${c.socAfter > c.socBefore && has(c.socBefore) ? `<span class="soc"><i style="left:${c.socBefore}%;width:${c.socAfter - c.socBefore}%"></i></span>` : ''}</span><span class="muted">${!pend && c.kwh > 0 ? fmt(c.cost / c.kwh, 2) + ' /kWh' : ''}</span></button></li>`;
   }
@@ -262,7 +271,7 @@
     const groups = {};
     for (const c of S.charges) (groups[Core.monthOf(c)] ||= []).push(c);
     const pend = S.charges.filter(Core.isPending);
-    return `<div class="stack"><h1>ประวัติการชาร์จ</h1>${demoNotice()}${waitingCard()}
+    return `<div class="stack"><h1>ประวัติการชาร์จ</h1>${demoNotice()}${waitingCard()}${stationShelf()}
       ${pend.length ? `<section class="card"><h2>รอกรอกให้ครบ</h2><ul class="entries">${pend.map(entryRow).join('')}</ul></section>` : ''}
       ${Object.keys(groups).sort().reverse().map((m) => `<section class="card"><div class="row"><h2>${monthLong(m)}</h2><span class="muted">${fmt(Core.summarize(groups[m]).cost)} บาท</span></div>
         <ul class="entries">${[...groups[m]].reverse().map(entryRow).join('')}</ul></section>`).join('')}</div>`;
@@ -306,18 +315,60 @@
     return [has(c.lock) && (c.lock === 0 ? ['ล็อกแล้ว'] : ['ยังไม่ล็อก', 1]), doors !== null && (doors ? [c.trunk === 1 ? 'ฝาท้ายเปิดอยู่' : 'ประตูเปิดอยู่', 1] : ['ประตูปิดครบ']),
       wins !== null && (wins ? ['กระจกเปิดอยู่', 1] : ['กระจกปิดครบ']), c.ac === 1 && ['เปิดแอร์อยู่'], c.charging === 1 ? [`กำลังชาร์จ${c.chargeMin > 0 ? ` เหลือราว ${span(c.chargeMin * 6e4)}` : ''}`] : c.charging === 3 ? ['ชาร์จเสร็จแล้ว'] : c.charging === 6 ? ['ชาร์จขัดข้อง', 1] : c.charging === 2 || c.charging === 5 ? ['เสียบสายแล้ว รอไฟ'] : c.plug === 1 && ['เสียบสายอยู่']].filter(Boolean);
   }
-  function carCard() {
-    const c = S.samples[S.samples.length - 1];
-    if (!c) return '';
-    const day = Core.localStamp(c.t).slice(0, 10), W = [['หน้าซ้าย', 'FL'], ['หน้าขวา', 'FR'], ['หลังซ้าย', 'RL'], ['หลังขวา', 'RR']].filter(([, k]) => has(c['tire' + k]));
-    return `<section class="card stack"><div class="row"><h2>รถตอนนี้</h2><span class="muted">รถส่งมา ${day === today() ? '' : dayLabel(day) + ' '}${clock(c.t)}</span></div>
-      <div class="carnow"><p class="rate-big">${has(c.soc) ? fmt(c.soc) + '%' : '–'} <small>${has(c.range) ? `วิ่งได้อีก ${fmt(c.range)} กม.` : ''}</small></p>
-      ${has(c.soc) ? `<span class="soc wide ${c.soc <= 20 ? 'low' : ''}"><i style="left:0;width:${Math.min(100, c.soc)}%"></i></span>` : ''}</div>
-      <p>${nameButton(c, world().spots)} ${mapPin(c)}</p>
-      <ul class="pills">${carState(c).map(([t, bad]) => `<li class="${bad ? 'bad' : ''}">${t}</li>`).join('')}</ul>
-      ${W.length ? `<details><summary>ลมยางและเลขไมล์</summary><dl class="tires">${W.map(([n, k]) => `<div><dt>${n}</dt><dd>${fmt(c['tire' + k] / 6.895)} <small>psi${has(c['temp' + k]) ? ` · ${fmt(c['temp' + k])}°C` : ''}</small></dd></div>`).join('')}</dl>${has(c.odo) ? `<p class="muted">เลขไมล์ ${fmt(c.odo)} กม.</p>` : ''}</details>` : ''}</section>`;
+  // หัวหน้าแรก: ฉากถนนตามเวลาจริง เส้นกลางถนนสว่างตามแบต
+  function sceneCard() {
+    const c = S.samples[S.samples.length - 1], h = nowHour(), charging = c?.charging === 1, bright = Art.ink(h) === '#ffffff';
+    const day = c && Core.localStamp(c.t).slice(0, 10);
+    return `<section class="scene ${bright ? 'dark' : ''} ${charging ? 'charging' : ''} ${S.drove ? '' : 'arrive'}">${Art.scene({ hour: h, color: carColor(), soc: c?.soc ?? null, odo: latestOdo(), charging })}
+      <div class="sky"><div><h1>ORA 5</h1>${c && has(c.soc) ? `<p class="soc-big">${fmt(c.soc)}<small>%</small></p><p>${charging ? `กำลังชาร์จ${c.chargeMin > 0 ? ` เหลือราว ${span(c.chargeMin * 6e4)}` : ''}` : has(c.range) ? `วิ่งได้อีก ${fmt(c.range)} กม.` : ''}</p>` : ''}</div>
+      <button class="icon" data-tab="data" aria-label="ตั้งค่าและข้อมูล"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg></button></div></section>
+      ${c ? `<section class="card stack under"><div class="row"><p>${nameButton(c, world().spots)} ${mapPin(c)}</p><span class="muted">รถส่งมา ${day === today() ? '' : dayLabel(day) + ' '}${clock(c.t)}</span></div>
+        <ul class="pills">${carState(c).map(([t, bad]) => `<li class="${bad ? 'bad' : ''}">${t}</li>`).join('')}</ul>
+        <div class="row"><button class="btn holo-btn" data-act="holo">ส่องรถ 3 มิติ</button>${has(c.range) && has(c.lat) ? '<button class="btn" data-act="reach">ไปได้ไกลแค่ไหน</button>' : ''}</div></section>` : '<div><button class="btn" data-act="holo">เลือกสีรถ</button></div>'}`;
   }
-
+  // ที่ชาร์จที่เคยใช้ กดแล้วนำทางกลับไปได้
+  function stationShelf() {
+    const g = new Map();
+    for (const c of S.charges) if (c.station && !c.auto && c.provider !== Core.HOME) { const k = JSON.stringify([c.provider, c.station]); g.set(k, [...(g.get(k) || []), c]); }
+    const list = [...g.values()].map((l) => ({ l, last: l[l.length - 1], at: [...l].reverse().find((c) => has(c.lat)) || l[l.length - 1], s: Core.summarize(l), kw: Core.speedRank(l)[0]?.kw })).sort((a, b) => b.l.length - a.l.length || (a.last.date < b.last.date ? 1 : -1)).slice(0, 10);
+    return `<section class="stack shelfbox"><div class="row"><h2>ไปชาร์จที่เดิม</h2><a class="link" href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent('สถานีชาร์จรถไฟฟ้า')}" target="_blank" rel="noopener noreferrer">หาตู้ใกล้ฉัน</a></div>
+      ${list.length ? `<ul class="shelf">${list.map(({ l, last, at, s, kw }) => `<li><a href="${esc(goUrl(at))}" target="_blank" rel="noopener noreferrer"><b>${esc(last.station)}</b><span>${esc(last.provider)} · ${l.length} ครั้ง</span><span class="price">${s.perKwh === null ? '' : `${fmt(s.perKwh, 2)} <small>บาท/kWh</small>`}${kw ? ` <small>${fmt(kw)} kW</small>` : ''}</span><em>${has(at.lat) ? 'นำทาง' : 'ค้นในแผนที่'}</em></a></li>`).join('')}</ul>` : ''}</section>`;
+  }
+  let holo = null;
+  function openHolo() {
+    const c = S.samples[S.samples.length - 1], T = ['FL', 'FR', 'RL', 'RR'], max = c ? Math.max(...T.map((k) => c['tire' + k] ?? 0)) : 0, NAME = { FL: 'หน้าซ้าย', FR: 'หน้าขวา', RL: 'หลังซ้าย', RR: 'หลังขวา' };
+    // ไม่รู้ค่าแนะนำของผู้ผลิต จึงเตือนเฉพาะล้อที่อ่อนกว่าล้ออื่นชัดเจน
+    const soft = T.filter((k) => c && has(c['tire' + k]) && c['tire' + k] < max * 0.88);
+    $('#holoTags').innerHTML = c ? T.filter((k) => has(c['tire' + k])).map((k) => `<div data-w="${k}" class="${soft.includes(k) ? 'bad' : ''}"><small>${NAME[k]}</small><b>${fmt(c['tire' + k] / 6.895)}</b> psi${has(c['temp' + k]) ? `<small>${fmt(c['temp' + k])}°C</small>` : ''}</div>`).join('') : '';
+    $('#holoInfo').innerHTML = `${soft.length ? `<p class="holowarn">ล้อ${soft.map((k) => NAME[k]).join(' ')}ลมอ่อนกว่าล้ออื่นเกิน 12% ควรตรวจลมยาง</p>` : ''}${c ? `<p>${[has(c.soc) && `แบต ${fmt(c.soc)}%`, has(c.odo) && `เลขไมล์ ${fmt(c.odo)} กม.`, ...carState(c).map(([t]) => t)].filter(Boolean).join(' · ')}</p>` : ''}
+      <div class="swatches" role="group" aria-label="สีรถในแอป">${Object.entries(Art.COLORS).map(([k, [v]]) => `<button type="button" data-act="paint" data-c="${k}" style="--c:${v}" aria-label="${Art.COLOR_NAMES[k]}" aria-pressed="${k === carColor()}"></button>`).join('')}</div>`;
+    $('#holoDlg').showModal();
+    holo?.stop();
+    const tags = [...document.querySelectorAll('#holoTags [data-w]')];
+    holo = Art.hologram($('#holo'), { still: matchMedia('(prefers-reduced-motion:reduce)').matches, onFrame: (at, W, H) => {
+      for (const t of tags) { const [x, y, d] = at[t.dataset.w]; t.style.transform = `translate(${Math.max(4, Math.min(W - 84, x - 40 + (x < W / 2 ? -26 : 26)))}px,${Math.max(4, Math.min(H - 62, y + (d < 0 ? 18 : -78)))}px)`; t.style.opacity = d < 0 ? 1 : 0.55; }
+    } });
+  }
+  // ---------- แชร์เป็นรูป ----------
+  const share = { style: 'poster', scope: 'all', blob: null, run: 0, url: '' };
+  async function drawShare() {
+    const run = ++share.run, list = share.scope === 'all' ? S.charges : S.charges.filter((c) => Core.monthOf(c) === S.month);
+    document.querySelectorAll('#shareDlg [data-share]').forEach((b) => b.setAttribute('aria-pressed', share[b.dataset.share] === b.dataset.v));
+    $('#shareSend').disabled = true;
+    share.blob = null;
+    $('#shareNote').textContent = list.length ? '' : `ยังไม่มีการชาร์จใน${monthLong(S.month)}`;
+    $('#shareImg').hidden = !list.length;
+    if (!list.length) return;
+    const all = Core.summarize(list), p = bestPerKm(), ranks = Core.rankBy(list, 'provider'), best = ranks.find((r) => r.perKwh > 0), odo = latestOdo(), from = list[0].date, to = list[list.length - 1].date, whole = share.scope === 'all';
+    const d = { title: whole && has(odo) ? `วิ่งมาแล้ว ${fmt(odo)} กม.` : whole ? 'ORA 5 ของฉัน' : monthLong(S.month), range: `ORA 5 · ${dayRange(from.slice(0, 10), to.slice(0, 10))}`, cost: fmt(all.cost), count: `${all.count} ครั้ง`, kwh: `${fmt(all.kwh, 1)} kWh`,
+      perKm: whole && p ? roughly(p) + fmt(p.perKm, 2) : '', odo: has(odo) ? fmt(odo) : '', best: best && { name: best.name, rate: `${fmt(best.perKwh, 2)}/kWh` } };
+    const blob = share.style === 'poster' ? await Art.poster(d, { color: carColor(), hour: nowHour() }) : await Art.slip(d, [...ranks].sort((a, b) => b.cost - a.cost).map((r) => [r.name, `${r.count} ครั้ง · ${fmt(r.kwh, 1)} kWh`, fmt(r.cost)]), { color: carColor() });
+    if (run !== share.run) return;
+    URL.revokeObjectURL(share.url);
+    share.blob = blob; share.url = URL.createObjectURL(blob);
+    $('#shareImg').src = share.url;
+    $('#shareSend').disabled = false;
+  }
   // ---------- เดินทาง ----------
   // คำนวณครั้งเดียวต่อข้อมูลชุดหนึ่ง
   let memo = {};
@@ -336,7 +387,7 @@
     shapesBusy = false;
     if (S.tab === 'car') render();
   }
-  const ICON = { plus: '<path d="M12 5v14M5 12h14"/>', minus: '<path d="M5 12h14"/>', fit: '<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>', country: '<circle cx="12" cy="12" r="8.500"/><path d="M3.500 12h17M12 3.500c3 3 3 14 0 17M12 3.500c-3 3-3 14 0 17"/>' };
+  const ICON = { reach: '<circle cx="12" cy="12" r="9" stroke-dasharray="3.500 3"/><path d="M13 7 9.500 12.500h5L11 17"/>', plus: '<path d="M12 5v14M5 12h14"/>', minus: '<path d="M5 12h14"/>', fit: '<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>', country: '<circle cx="12" cy="12" r="8.500"/><path d="M3.500 12h17M12 3.500c3 3 3 14 0 17M12 3.500c-3 3-3 14 0 17"/>' };
   const icon = (k) => `<svg viewBox="0 0 24 24" aria-hidden="true">${ICON[k]}</svg>`;
   // เปิดนำทางด้วยจุดผ่านเดิม เริ่มจากตำแหน่งที่อยู่ตอนนั้น Google รับจุดผ่านบนมือถือได้ 3 จุด
   const navUrl = (path) => {
@@ -353,17 +404,33 @@
     const body = { map: () => mapCard(w), days: carHistory, places: () => placeCards(w), routes: () => routeCards(w) }[S.carView]();
     return `<div class="stack">${head}<div class="seg full" role="group" aria-label="มุมมอง">${seg('carView', 'map', 'แผนที่')}${seg('carView', 'days', 'รายวัน')}${seg('carView', 'places', 'สถานที่')}${seg('carView', 'routes', 'เส้นทาง')}</div>${body}</div>`;
   }
+  const ROAD = 0.75; // ระยะตรงต่อระยะถนนจริงโดยประมาณ
+  // จังหวัดกับเวลาที่ไปครั้งแรก ข้ามจุดที่รถแทบไม่ขยับ
+  function stamps(w) {
+    if (w.stamps || !shapes) return w.stamps || [];
+    const first = new Map();
+    let last = null;
+    for (const x of S.samples) {
+      if (!has(x.lat) || (last && Core.metersBetween(last, x) < 1000)) continue;
+      last = x;
+      const p = CarMap.districtAt(shapes, x.lat, x.lng)?.province;
+      if (p && !first.has(p)) first.set(p, x.t);
+    }
+    return (w.stamps = [...first].reverse());
+  }
   function mapCard(w) {
     if (S.mapFailed) return '<section class="card"><p class="muted">โหลดแผนที่ไม่ได้ ลองเปิดแอปใหม่ตอนมีเน็ต</p></section>';
     const seen = shapes ? CarMap.visited(shapes, S.samples.filter((x) => has(x.lat)).map((x) => [x.lat, x.lng])) : new Set();
     const provinces = [...new Set([...seen].map((d) => d.province))], odo = S.samples.map((x) => x.odo).filter(has), km = odo.length ? odo[odo.length - 1] - odo[0] : 0;
     w.seen = seen;
+    const car = S.samples[S.samples.length - 1], can = has(car?.range) && has(car?.lat), within = S.reach && can && shapes ? CarMap.provincesWithin(shapes, { lat: car.lat, lng: car.lng, km: car.range * ROAD }).size : 0;
     return `<section class="card mapcard"><div class="mapbox"><canvas id="map" role="img" aria-label="แผนที่ประเทศไทย ไปมาแล้ว ${provinces.length} จังหวัด ${seen.size} อำเภอ"></canvas>
-        <div class="mapctl"><button data-act="mapIn" aria-label="ขยาย">${icon('plus')}</button><button data-act="mapOut" aria-label="ย่อ">${icon('minus')}</button><button data-act="mapMine" aria-label="ดูเฉพาะที่เคยไป">${icon('fit')}</button><button data-act="mapAll" aria-label="ดูทั้งประเทศ">${icon('country')}</button></div>
-        ${S.focus ? `<div class="mapnote"><span>${esc(S.focus.title)}</span><button class="link" data-act="clearPath">ปิด</button></div>` : ''}</div>
+        <div class="mapctl"><button data-act="mapIn" aria-label="ขยาย">${icon('plus')}</button><button data-act="mapOut" aria-label="ย่อ">${icon('minus')}</button><button data-act="mapMine" aria-label="ดูเฉพาะที่เคยไป">${icon('fit')}</button><button data-act="mapAll" aria-label="ดูทั้งประเทศ">${icon('country')}</button>${can ? `<button data-act="reach" aria-label="วงระยะที่แบตตอนนี้วิ่งถึง" aria-pressed="${!!S.reach}">${icon('reach')}</button>` : ''}</div>
+        ${S.reach && can && !S.focus ? `<div class="mapnote"><span>แบต ${fmt(car.soc)}% ไปถึงราว ${within} จังหวัด</span><button class="link" data-act="reach">ปิด</button></div>` : ''}${S.focus ? `<div class="mapnote"><span>${esc(S.focus.title)}</span><button class="link" data-act="clearPath">ปิด</button></div>` : ''}</div>
       <div id="mapPick" aria-live="polite">${pickCard()}</div>
       <dl class="facts four"><div><dt>จังหวัด</dt><dd>${provinces.length}<small>จาก 77</small></dd></div><div><dt>อำเภอ</dt><dd>${seen.size}<small>จาก 928</small></dd></div><div><dt>สถานที่</dt><dd>${w.places.length}<small>แห่ง</small></dd></div><div><dt>ระยะ</dt><dd>${fmt(km)}<small>กม.</small></dd></div></dl></section>
-      ${provinces.length ? `<p class="muted">ไปมาแล้ว: ${esc(provinces.join(' '))}</p><div><button class="btn" data-act="shareMap">แชร์แผนที่เป็นรูป</button></div>` : ''}`;
+      ${S.reach && can ? `<p class="muted">วงนี้คือ ${fmt(car.range * ROAD)} กม. ในแนวตรง จากที่รถบอกว่าวิ่งได้ ${fmt(car.range)} กม. หักเผื่อถนนอ้อม 25% ขับเร็วหรือขึ้นเขาจะได้น้อยกว่านี้</p>` : ''}
+      ${provinces.length ? `<section class="card stack"><h2>ตราประทับจังหวัด</h2><div class="stamps">${stamps(w).map(([n, t]) => Art.stamp(esc(n), dayLabel(Core.localStamp(t)))).join('')}</div><div><button class="btn" data-act="shareMap">แชร์แผนที่เป็นรูป</button></div></section>` : ''}`;
   }
   const placeFacts = (p) => [`${p.count} ครั้ง`, p.ms >= 6e4 && `รวม ${span(p.ms)}`, p.nights && `ค้าง ${p.nights} คืน`, `ล่าสุด ${dayLabel(Core.localStamp(p.last))}`].filter(Boolean).join(' · ');
   function pickCard() {
@@ -387,9 +454,10 @@
     if (map) { S.mapView = map.view() || S.mapView; map.destroy(); map = null; }
     if (!el || !shapes) return;
     const w = world();
-    map = CarMap.mount(el, shapes, { visited: w.seen, paths: w.drives.map((d) => d.path), focus: S.focus?.path, spots: w.places.map((p) => ({ ...p, name: placeLabel(p, w.spots), place: p })) },
+    map = CarMap.mount(el, shapes, { visited: w.seen, range: S.reach && !S.focus && has(S.samples.at(-1)?.range) && has(S.samples.at(-1)?.lat) ? { lat: S.samples.at(-1).lat, lng: S.samples.at(-1).lng, km: S.samples.at(-1).range * ROAD } : null, paths: w.drives.map((d) => d.path), focus: S.focus?.path, spots: w.places.map((p) => ({ ...p, name: placeLabel(p, w.spots), place: p })) },
       { view: S.mapView, onPick: (s) => { S.pick = s?.place || null; $('#mapPick').innerHTML = pickCard(); } });
-    if (!S.mapView && !S.focus && w.places.length) requestAnimationFrame(() => setTimeout(() => map?.mine(), 350));
+    if (S.fitReach) { S.fitReach = false; setTimeout(() => map?.ring(), 120); }
+    else if (!S.mapView && !S.focus && w.places.length) requestAnimationFrame(() => setTimeout(() => map?.mine(), 350));
   }
   function carHistory() {
     const { spots, days, drives } = world(), shown = days.slice(0, S.days);
@@ -430,33 +498,11 @@
     return `<div class="stack"><div class="row"><h1>รายงาน</h1><button class="primary" data-act="sharePic">แชร์เป็นรูป</button></div>${demoNotice()}
       ${sw ? `<section class="card stack"><h2>ถ้าชาร์จที่ถูกสุดทุกครั้ง</h2><p class="rate-big">ประหยัดได้ ${fmt(sw.save)} <small>บาท</small></p>
         <p>${esc(sw.name)} ตกหน่วยละ ${fmt(sw.perKwh, 2)} บาท ส่วนคุณจ่ายเฉลี่ย ${fmt(all.perKwh, 2)} บาท</p><p class="muted">เทียบเฉพาะค่ายที่เคยชาร์จตั้งแต่ 2 ครั้ง</p></section>` : ''}
-      <div class="stack cols"><section class="card stack"><h2>ชาร์จช่วงไหนบ่อย</h2>
+      ${speedCard()}<div class="stack cols"><section class="card stack"><h2>ชาร์จช่วงไหนบ่อย</h2>
         ${barList(bands.map((b) => ({ name: `${b.name} ${pad(b.from)}:00–${pad(b.to)}:00`, v: b.count, note: b.perKwh === null ? '' : `เฉลี่ย ${fmt(b.perKwh, 2)} บาท/kWh`, on: b.count === Math.max(...bands.map((x) => x.count)) })), 'ครั้ง')}
         ${best && bands.length > 1 ? `<p class="muted">ช่วง${best.name}จ่ายต่อหน่วยถูกสุด แต่ขึ้นกับค่ายที่ใช้ด้วย</p>` : ''}</section>
       <section class="card"><h2>สถิติของคุณ</h2><ul class="entries">${[rec('ถูกสุดต่อหน่วย', r.cheapest, r.cheapest && fmt(r.cheapest.cost / r.cheapest.kwh, 2) + ' บาท'), rec('แพงสุดต่อหน่วย', r.priciest, r.priciest && fmt(r.priciest.cost / r.priciest.kwh, 2) + ' บาท'),
         rec('ชาร์จเยอะสุด', r.biggest, r.biggest && fmt(r.biggest.kwh, 1) + ' kWh'), rec('ชาร์จเร็วสุด', r.fastest, r.fastest && fmt(Core.avgKw(r.fastest)) + ' kW')].filter(Boolean).join('')}</ul></section></div></div>`;
-  }
-
-  async function sharePicture() {
-    await document.fonts.ready;
-    const W = 1080, H = 1350, cv = document.createElement('canvas'), x = cv.getContext('2d'), all = Core.summarize(S.charges), p = bestPerKm(), top = Core.rankBy(S.charges, 'provider')[0];
-    cv.width = W; cv.height = H;
-    const put = (t, px, y, size, weight = 400, color = '#fff') => { x.font = `${weight} ${size}px Anuphan, sans-serif`; x.fillStyle = color; x.fillText(t, px, y); };
-    x.fillStyle = '#0b453c'; x.fillRect(0, 0, W, H);
-    const soft = '#b5d8cf', from = S.charges[0].date, to = S.charges[S.charges.length - 1].date;
-    put('ORA 5 ของฉัน', 80, 150, 64, 700);
-    put(`${dayLabel(from)} ${asDate(from).getFullYear() + 543} – ${dayLabel(to)} ${asDate(to).getFullYear() + 543}`, 80, 215, 38, 400, soft);
-    put('ค่าชาร์จรวม', 80, 370, 42, 400, soft);
-    put(`${fmt(all.cost)} บาท`, 80, 510, 140, 700);
-    put(`${all.count} ครั้ง · ${fmt(all.kwh, 1)} kWh`, 80, 585, 42, 400, soft);
-    const rows = [p && ['วิ่งกิโลเมตรละ', roughly(p) + fmt(p.perKm, 2) + ' บาท'], top && ['ค่ายที่ถูกสุด', `${top.name} ${fmt(top.perKwh, 2)}/kWh`], has(latestOdo()) && ['เลขไมล์', fmt(latestOdo()) + ' กม.']].filter(Boolean);
-    rows.forEach(([a, b], i) => {
-      const y = 745 + i * 125;
-      x.fillStyle = 'rgba(255,255,255,.18)'; x.fillRect(80, y - 78, W - 160, 2);
-      put(a, 80, y, 40, 400, soft);
-      x.textAlign = 'right'; put(b, W - 80, y, 46, 650); x.textAlign = 'left';
-    });
-    return new Promise((ok, no) => cv.toBlob((b) => (b ? ok(b) : no(new Error('สร้างรูปไม่ได้'))), 'image/png'));
   }
 
   // ---------- การเดินทาง ----------
@@ -878,13 +924,6 @@
     queueSync();
     toast(`นำเข้าแล้ว ${b.charges.length + b.visits.length} รายการ${b.skipped ? ` ข้ามที่ผิดรูปแบบ ${b.skipped}` : ''}`);
   }
-  function monthReport() {
-    const list = S.charges.filter((c) => Core.monthOf(c) === S.month), s = Core.summarize(list), d = driveStats(S.month);
-    return [`สรุปค่าชาร์จ ${monthLong(S.month)}`, `รวม ${fmt(s.cost)} บาท · ${fmt(s.kwh, 1)} kWh · ${s.count} ครั้ง`,
-      s.perKwh !== null && `เฉลี่ย ${fmt(s.perKwh, 2)} บาท/kWh`, d && d.perKm !== null && `วิ่ง ${fmt(d.km)} กม. ตกกิโลละ ${num(d.perKm)} บาท`,
-      ...Core.rankBy(list, 'provider').map((p) => `- ${p.name}: ${fmt(p.cost)} บาท (${fmt(p.perKwh, 2)}/kWh)`),
-      s.pending && `ยังกรอกไม่ครบ ${s.pending} รายการ`].filter(Boolean).join('\n');
-  }
 
   function demoData() {
     const places = [['EA Anywhere', 'บางนา', 7.5], ['MEA EV', 'คลองเตย', 7.2], ['Spark EV', 'พระราม 9', 8.2], ['iGreen+', 'รังสิต', 6.9], ['ชาร์จที่บ้าน', '', 4.3]];
@@ -1009,13 +1048,14 @@
     backup: async () => saveFile(`ora5-backup-${today()}.json`, JSON.stringify({ app: 'ora5-charge-log', version: 1, charges: S.charges, visits: S.visits, odos: S.odos, places: S.places, receipts: await DB.all('receipts'), photos: await DB.all('photos') }), 'application/json'),
     csvAll: () => saveFile(`ora5-charges-${today()}.csv`, Core.toCSV(S.charges), 'text/csv'),
     csvMonth: () => saveFile(`ora5-charges-${S.month}.csv`, Core.toCSV(S.charges.filter((c) => Core.monthOf(c) === S.month)), 'text/csv'),
-    sharePic: async () => saveFile(`ora5-${today()}.png`, await sharePicture(), 'image/png'),
-    share: async () => {
-      const text = monthReport();
-      if (navigator.share && matchMedia('(pointer:coarse)').matches) return navigator.share({ text }).catch((e) => { if (e.name !== 'AbortError') throw e; });
-      await navigator.clipboard.writeText(text); toast('คัดลอกสรุปแล้ว');
-    },
+    sharePic: async () => { $('#shareDlg').showModal(); await drawShare(); },
+    shareSet: async (el) => { share[el.dataset.share] = el.dataset.v; await drawShare(); },
+    shareSend: async () => { if (share.blob) await saveFile(`ora5-${share.style}-${today()}.png`, share.blob, 'image/png'); },
+    holo: () => openHolo(),
+    paint: (el) => { localStorage.setItem('carColor', el.dataset.c); document.querySelectorAll('.swatches button').forEach((b) => b.setAttribute('aria-pressed', b === el)); render(); },
+    reach: () => { S.reach = S.tab === 'car' && S.carView === 'map' ? !S.reach : true; S.fitReach = S.reach; Object.assign(S, { tab: 'car', carView: 'map', focus: null }); render(); scrollTo(0, 0); },
   };
+  $('#holoDlg').addEventListener('close', () => { holo?.stop(); holo = null; });
   document.addEventListener('click', (ev) => {
     const el = ev.target.closest('[data-act],[data-tab],[data-set],[data-month]');
     if (!el) return;

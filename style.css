@@ -158,8 +158,8 @@ dialog input:not(.sr),dialog select,dialog textarea,.search{width:100%;min-width
 .hero :focus-visible{outline-color:#fff}
 .seg,.seg button[aria-pressed=true]{border-color:transparent}
 /* แถวการชาร์จ */
-.entry.charge{grid-template-columns:44px 1fr auto;column-gap:12px;align-items:center}
-.entry.charge .av{grid-row:span 2;width:44px;height:44px;border-radius:14px;background:var(--wash);display:grid;place-items:center;font-weight:700;font-size:.95rem}
+.entry.charge{grid-template-columns:1fr auto;column-gap:12px;align-items:center}
+.withgo .av{width:44px;height:44px;border-radius:14px;background:var(--wash);display:grid;place-items:center;font-weight:700;font-size:.95rem}
 .entry.charge .title{font-weight:600}
 .soc{position:relative;display:block;height:5px;max-width:150px;border-radius:3px;background:var(--line);margin-top:6px}
 .soc i{position:absolute;inset:0 auto;border-radius:3px;background:var(--accent)}
@@ -227,3 +227,70 @@ a.link{display:inline-flex;align-items:center;min-height:44px;text-decoration:no
 .field input{width:100%;min-height:46px;padding:8px 12px;border:1px solid var(--base);border-radius:10px;background:var(--bg);color:var(--ink);font-size:1rem}
 .rate-big{font-size:2.3rem;font-weight:700;line-height:1.2}
 .rate-big small{font-size:1rem;font-weight:500;color:var(--ink2)}
+
+@font-face{font-family:Chonburi;src:url(fonts/chonburi-thai-400.woff2) format("woff2");font-display:swap;unicode-range:U+E01-E3A,U+E3F-E5B}
+@font-face{font-family:Chonburi;src:url(fonts/chonburi-latin-400.woff2) format("woff2");font-display:swap;unicode-range:U+20-7E,U+A0-FF}
+h1,.soc-big,.hero .big,.rate-big{font-family:Chonburi,Anuphan,serif;font-weight:400;letter-spacing:0}
+.hero .big small,.rate-big small{font-family:Anuphan,sans-serif}
+/* ฉากถนนหน้าแรก กว้างเต็มจอ */
+.scene{position:relative;height:330px;margin:calc(-20px - env(safe-area-inset-top)) calc(50% - 50vw) 0;overflow:hidden;color:#10292e}
+.scene.dark{color:#fff}
+.scene .land{position:absolute;inset:0;width:100%;height:100%}
+.scene .sky{position:relative;max-width:940px;margin:auto;padding:calc(14px + env(safe-area-inset-top)) 16px 0 20px;display:flex;justify-content:space-between}
+.scene .icon{color:inherit}
+.scene h1{font-size:1.15rem}
+.soc-big{font-size:3.9rem;line-height:1}
+.soc-big small{font-size:1.5rem}
+.scene p:last-child{font-weight:600}
+.under{margin-top:-14px;border-radius:0 0 20px 20px;gap:10px}
+.arrive .drive{animation:arrive 1.5s cubic-bezier(.16,.8,.3,1) both}
+.arrive .wheel{animation:roll 1.5s cubic-bezier(.16,.8,.3,1) both}
+.charging .bolt{animation:pulse 1.4s ease-in-out infinite}
+@keyframes arrive{from{transform:translateX(-420px)}}
+@keyframes roll{from{transform:rotate(-900deg)}}
+@keyframes pulse{50%{opacity:.25}}
+/* ป้ายทางหลวง */
+.sign{background:#00664f;border-radius:18px;box-shadow:inset 0 0 0 5px #00664f,inset 0 0 0 8px #fff;padding:18px 26px 26px}
+.sign .big{font-size:3.4rem}
+.sign .muted,.sign .big small,.sign .facts dt,.sign .facts dd small{color:#d3ece4}
+.sign .btn{background:#ffc629;color:#1c2b2a;border-radius:8px}
+.nav .add span{background:#ffc629;color:#1c2b2a}
+.perkm{grid-template-columns:auto 1fr;align-items:start;column-gap:18px}
+.perkm>.row{grid-column:1/-1}
+.perkm .stone{width:84px}
+.hello{width:210px}
+.withgo{display:grid;grid-template-columns:44px 1fr;align-items:center;gap:12px}
+.go{width:44px;height:44px;border-radius:14px;background:var(--wash);display:grid;place-items:center;color:var(--accent-btn)}
+@media (prefers-color-scheme:dark){.go{color:#4fd0b6}}
+.go svg{width:26px;height:26px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linejoin:round;stroke-linecap:round}
+.shelfbox{min-width:0}
+.shelf{list-style:none;margin:0 -16px;padding:2px 16px 8px;display:flex;gap:10px;overflow-x:auto;scroll-snap-type:x proximity;scroll-padding:16px}
+.shelf li{flex:0 0 212px;scroll-snap-align:start}
+.shelf a{height:100%;display:grid;grid-template-rows:1fr auto auto auto;gap:3px;background:var(--card);border-radius:14px;padding:14px 16px;color:inherit;text-decoration:none;font-size:.9rem}
+.shelf b{font-weight:650;line-height:1.4;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.shelf span{color:var(--ink2)}
+.shelf .price{color:var(--ink);font-weight:650;font-size:1.1rem}
+.shelf small{font-weight:400;font-size:.82rem;color:var(--ink2)}
+.shelf em{font-style:normal;font-weight:650;color:var(--accent-btn)}
+@media (prefers-color-scheme:dark){.shelf em{color:#4fd0b6}}
+.stamps{display:grid;grid-template-columns:repeat(auto-fill,minmax(104px,1fr));gap:10px}
+.stamps svg{width:100%;opacity:.88}
+@media (prefers-color-scheme:dark){.stamps{background:#efe9da;border-radius:14px;padding:12px}}
+.mapctl button[aria-pressed=true]{color:#00664f;background:#ffc629}
+.mapctl button:last-child{border-radius:0 0 12px 12px}
+/* โฮโลแกรม */
+#holoDlg{background:#04141c;color:#c9f4ec}
+#holoDlg header{border-color:rgba(110,245,225,.2)}
+#holoDlg .link{color:#6ef5e1}
+.holobox{position:relative;height:330px;overflow:hidden;background:radial-gradient(closest-side at 50% 68%,#0c4450,#04141c)}
+.holobox canvas{width:100%;height:100%;display:block;touch-action:none;cursor:grab}
+#holoTags div{position:absolute;left:0;top:0;width:80px;text-align:center;font-size:.8rem;line-height:1.25;pointer-events:none;text-shadow:0 0 6px #04141c,0 0 6px #04141c}
+#holoTags small{display:block;font-size:.74rem}
+#holoTags b{font-size:1.25rem;color:#fff}
+#holoTags .bad,#holoTags .bad b,.holowarn{color:#ffc629}
+.swatches{display:flex;gap:10px;padding-bottom:env(safe-area-inset-bottom)}
+.swatches button{width:44px;height:44px;border-radius:50%;background:var(--c);border:3px solid #04141c;box-shadow:0 0 0 1px rgba(201,244,236,.5)}
+.swatches button[aria-pressed=true]{box-shadow:0 0 0 3px #6ef5e1}
+#shareImg{width:100%;max-height:56dvh;object-fit:contain;border-radius:8px}
+#shareSend:disabled{opacity:.5}
+@media (prefers-reduced-motion:reduce){*{animation:none!important}}

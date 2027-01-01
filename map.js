@@ -49,6 +49,8 @@
     return set;
   }
 
+  const reach = ({ lat, km }) => km / (111.32 * Math.cos((lat * Math.PI) / 180));
+  const provincesWithin = (geo, at) => { const r = reach(at), y = merc(at.lat); return new Set(geo.districts.filter((d) => Math.hypot(d.mid[0] - at.lng, d.mid[1] - y) <= r).map((d) => d.province)); };
   // data: { visited:Set, paths:[[[lat,lng]..]], spots:[{lat,lng,name,count}], focus:[[lat,lng]..]|null }
   function mount(canvas, geo, data, { onPick, view: start } = {}) {
     const ctx = canvas.getContext('2d'), css = (k) => getComputedStyle(canvas).getPropertyValue(k).trim();
@@ -76,6 +78,11 @@
       ctx.fillStyle = c.land; ctx.fill(land);
       ctx.fillStyle = c.prov; ctx.fill(near);
       ctx.fillStyle = c.seen; ctx.fill(seen);
+      if (data.range) {
+        ctx.beginPath(); ctx.arc(data.range.x, data.range.y, data.range.r, 0, 7);
+        ctx.fillStyle = c.go; ctx.globalAlpha = 0.14; ctx.fill(); ctx.globalAlpha = 1;
+        ctx.strokeStyle = c.go; ctx.lineWidth = 2 / k; ctx.setLineDash([7 / k, 6 / k]); ctx.stroke(); ctx.setLineDash([]);
+      }
       if (k > 90) { ctx.strokeStyle = c.line; ctx.lineWidth = 0.7 / k; ctx.stroke(land); }
       ctx.strokeStyle = c.edge; ctx.lineWidth = 1 / k; ctx.stroke(borders);
       ctx.strokeStyle = c.go; ctx.globalAlpha = focus ? 0.3 : 0.85; ctx.lineWidth = 3 / k; ctx.stroke(tracks); ctx.globalAlpha = 1;
@@ -116,6 +123,9 @@
       to(fitView([b[0] - m, b[1] - m, b[2] + m, b[3] + m], 46));
     };
 
+    // วงระยะที่วิ่งถึง: 1 องศาลองจิจูด = 111.32 x cos(lat) กม. ส่วน Mercator ขยายแนวตั้งเท่ากัน
+    if (data.range) data.range = { x: data.range.lng, y: merc(data.range.lat), r: reach(data.range) };
+    const ring = () => { const q = data.range; if (q) to(fitView([q.x - q.r, q.y - q.r, q.x + q.r, q.y + q.r], 20)); };
     const size = () => {
       const w = canvas.clientWidth, h = canvas.clientHeight, r = Math.min(3, devicePixelRatio || 1);
       if (!w) return;
@@ -155,7 +165,7 @@
     canvas.addEventListener('pointercancel', up);
     canvas.addEventListener('wheel', (e) => { e.preventDefault(); zoomAt(Math.exp(-e.deltaY * 0.002), ...local(e), true); }, { passive: false });
     canvas.addEventListener('dblclick', (e) => zoomAt(2, ...local(e)));
-    return { zoom: (f) => zoomAt(f), country, mine, at: (lat, lng) => to({ x: lng, y: merc(lat), k: Math.max(view.k, 900) }), view: () => view && { ...view }, picture: () => new Promise((ok) => { draw(); canvas.toBlob(ok, 'image/png'); }), destroy: () => { ro.disconnect(); cancelAnimationFrame(anim); cancelAnimationFrame(frame); } };
+    return { zoom: (f) => zoomAt(f), ring, country, mine, at: (lat, lng) => to({ x: lng, y: merc(lat), k: Math.max(view.k, 900) }), view: () => view && { ...view }, picture: () => new Promise((ok) => { draw(); canvas.toBlob(ok, 'image/png'); }), destroy: () => { ro.disconnect(); cancelAnimationFrame(anim); cancelAnimationFrame(frame); } };
   }
-  return { decode, districtAt, visited, mount };
+  return { decode, districtAt, visited, provincesWithin, mount };
 });
