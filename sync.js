@@ -115,26 +115,33 @@ window.Sync = (() => {
 
     const text = Core.syncText(m);
     if (text !== oldText) entries.push({ path: 'data.json', mode: '100644', type: 'blob', content: text });
+    let at = head;
     if (entries.length) {
       const t = await call(cfg, 'POST', '/git/trees', { base_tree: baseTree, tree: entries });
       const c = await call(cfg, 'POST', '/git/commits', { message: 'Sync from app', tree: t.sha, parents: [head] });
       await call(cfg, 'PATCH', `/git/refs/heads/${cfg.branch}`, { sha: c.sha, force: false });
+      at = c.sha;
     }
-    return changed;
+    return { changed, head: at };
   }
 
   // คืน { off } ถ้ายังไม่ตั้งค่า หรือ { changed } บอกว่าข้อมูลในเครื่องเปลี่ยนไหม
   async function run() {
     const cfg = await config();
     if (!cfg) return { off: true };
-    let changed = false;
+    let changed = false, head;
     for (let i = 0; ; i++) {
-      try { changed = (await once(cfg)) || changed; break; }
+      try { const r = await once(cfg); changed = r.changed || changed; head = r.head; break; }
       // อีกเครื่องเพิ่ง commit ไป (409/422) ให้ดึงใหม่แล้วรวมอีกรอบ
       catch (e) { if (!(e.status === 409 || e.status === 422) || i >= 2) throw e; }
     }
-    if (await config()) await DB.write([['meta', 'put', { ...cfg, last: Date.now() }]]);
+    if (await config()) await DB.write([['meta', 'put', { ...cfg, head, last: Date.now() }]]);
     return { changed };
   }
-  return { config, connect, disconnect, run };
+  // ถามสั้นๆ ว่าอีกเครื่องหรือตัวอ่านรถส่งอะไรใหม่ไหม โดยไม่โหลดข้อมูล
+  async function hasNews() {
+    const cfg = await config();
+    return !!cfg && (await call(cfg, 'GET', `/git/ref/heads/${cfg.branch}`)).object.sha !== cfg.head;
+  }
+  return { config, connect, disconnect, run, hasNews };
 })();

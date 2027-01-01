@@ -473,3 +473,12 @@ test('ใบเสร็จหนึ่งใบกลบการชาร์�
   assert.deepEqual(left.map((x) => x.odo), [200]);
   assert.equal(C.missingCharges(s, [c, { ...c, id: 'z', date: '2027-01-01T18:00' }]).length, 0);
 });
+
+test('สลับมือถือที่ต่อรถกลางทาง: นับเป็นเที่ยวเดิม และอ่านซ้ำจากสองเครื่องไม่ทำให้เพี้ยน', () => {
+  const T = (h, m = 0) => Date.UTC(2027, 0, 1, h, m), at = (h, m, odo, lat) => ({ t: T(h, m), read: T(h, m), odo, soc: 80, lat, lng: 100.5 });
+  const trip = [at(7, 50, 1000, 13.7), at(8, 0, 1000, 13.7), at(8, 15, 1010, 13.8), at(8, 17, 1010, 13.8), at(8, 21, 1010, 13.8), at(8, 40, 1030, 13.95), at(9, 0, 1030, 13.95)];
+  const tl = C.carTimeline(trip);
+  assert.deepEqual(tl.map((x) => x.type), ['stay', 'drive', 'stay']);
+  assert.deepEqual([tl[1].km, tl[1].from, tl[1].to, tl[1].path.length], [30, T(8), T(8, 40), 3]);
+  assert.deepEqual(C.carTimeline([...trip, ...trip.slice(2, 5).map((x) => ({ ...x, read: x.read + 3e4 }))]), tl);
+});

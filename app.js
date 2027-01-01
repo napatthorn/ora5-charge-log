@@ -611,8 +611,8 @@
     }
     return `<section class="card stack"><h2>สำรองอัตโนมัติ</h2>
       <p>${S.syncing ? 'กำลังสำรอง' : S.syncError ? `<span class="error">${esc(S.syncError)}</span>` : c.last ? `เรียบร้อย ล่าสุด ${esc(new Date(c.last).toLocaleString('th-TH', { dateStyle: 'medium', timeStyle: 'short' }))}` : 'ยังไม่เคยสำรอง'}</p>
-      <p class="muted">เก็บที่ ${esc(c.repo)} ทั้งรายการชาร์จ เลขไมล์ และรูป รูปที่ลบในแอปยังอยู่ในประวัติของ repo</p>
-      <div class="row" style="justify-content:flex-start"><button class="btn" data-act="syncNow" ${S.syncing ? 'disabled' : ''}>สำรองตอนนี้</button><button class="link danger" data-act="syncOff">เลิกเชื่อม</button></div></section>`;
+      <p class="muted">เก็บที่ ${esc(c.repo)} ทั้งรายการชาร์จ เลขไมล์ และรูป แอปส่งและดึงของใหม่ให้เองทุกนาทีที่เปิดอยู่ รูปที่ลบในแอปยังอยู่ในประวัติของ repo</p>
+      <div class="row" style="justify-content:flex-start"><button class="btn" data-act="syncNow" ${S.syncing ? 'disabled' : ''}>ซิงก์ตอนนี้</button><button class="link danger" data-act="syncOff">เลิกเชื่อม</button></div></section>`;
   }
   const oldReceipts = () => S.charges.filter((c) => c.hasReceipt && !c.rescanned && !c.end && !isDemo(c));
   function viewData() {
@@ -651,6 +651,15 @@
     refreshData();
     if (S.tab === 'home' && before !== S.syncError) render();
     if (syncAgain) { syncAgain = false; queueSync(); }
+  }
+  // ดึงของใหม่เองตอนเปิดแอปอยู่ เว้นตอนกำลังกรอกหรือเปิดหน้าต่างค้างไว้ เพราะการวาดใหม่จะรบกวน
+  const busyUi = () => !!document.querySelector('dialog[open]') || !!document.activeElement?.closest('#view input, #view select, #view textarea');
+  async function checkNews() {
+    if (!S.sync || S.syncing || document.visibilityState !== 'visible' || busyUi()) return;
+    try {
+      if (S.syncError || (await Sync.hasNews())) { if (!busyUi()) await syncNow(); }
+      else if (S.sync) { S.sync.last = Date.now(); refreshData(); }
+    } catch (e) { console.warn(e); } // ไม่มีเน็ตชั่วคราว รอบหน้าลองใหม่
   }
   // วาดหน้าใหม่เฉพาะหน้าที่แสดงสถานะซิงก์ และไม่รบกวนตอนกำลังพิมพ์
   function refreshData() { if (S.tab === 'data' && !$('#syncForm')) render(); }
@@ -1139,8 +1148,9 @@
   addEventListener('online', () => queueSync(500));
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'hidden') { if (syncTimer) syncNow(); } // กำลังจะปิดแอป รีบสำรองที่ค้าง
-    else if (S.sync && Date.now() - S.sync.last > 6e5) queueSync(500);
+    else checkNews();
   });
+  setInterval(checkNews, 6e4);
   reload().then(() => queueSync(800)).catch((e) => {
     console.error(e);
     $('#view').innerHTML = '<div class="card empty"><div class="stack"><h1>เปิดที่เก็บข้อมูลไม่ได้</h1><p class="muted">ถ้าใช้โหมดส่วนตัว (Private) ให้เปิดในหน้าต่างปกติแทน</p></div></div>';
