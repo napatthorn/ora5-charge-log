@@ -48,8 +48,7 @@
         <label>ค่าย<input name="provider" list="providers" autocomplete="off" placeholder="เช่น EA Anywhere"></label>
         <label>สถานี<input name="station" list="stations" autocomplete="off" placeholder="ไม่ใส่ก็ได้"></label>
       </div>
-      <label>เลขไมล์ (กม.)<input name="odo" inputmode="numeric" autocomplete="off"></label>
-      <p class="hint" id="odoHint" aria-live="polite"></p>
+      <input name="odo" type="hidden">
       <label>วันและเวลา<input name="date" type="datetime-local" required></label>
       <details id="more"><summary>รายละเอียดเพิ่มเติม</summary><div class="stack">
         <div class="two">
@@ -66,27 +65,12 @@
           <label>เลขอ้างอิง<input name="ref" autocomplete="off"></label>
         </div>
         <label>หมายเหตุ<input name="note" autocomplete="off"></label></div></details>
+      <p class="hint" id="carHint"></p>
       <p class="error" id="chargeError" role="alert"></p>
     </div>
     <footer><button type="button" class="link danger" id="deleteCharge" data-act="deleteCharge">ลบรายการนี้</button><button class="primary" id="saveCharge">บันทึก</button></footer>
   </form>
   <datalist id="providers"></datalist><datalist id="stations"></datalist>
-</dialog>
-
-<dialog id="odoDlg" aria-labelledby="odoTitle">
-  <form id="odoForm" novalidate>
-    <header><h2 id="odoTitle">จดเลขไมล์</h2><button type="button" class="link" data-act="close">ยกเลิก</button></header>
-    <div class="body">
-      <p class="muted">ดูจากหน้าจอรถหรือแอป GWM ใส่ % แบตด้วยจะคำนวณได้แม่นขึ้นมาก</p>
-      <div class="two big">
-        <label>เลขไมล์ (กม.)<input name="odo" inputmode="numeric" autocomplete="off"></label>
-        <label>แบตตอนนี้ (%)<input name="soc" inputmode="numeric" autocomplete="off"></label>
-      </div>
-      <label>วันและเวลา<input name="date" type="datetime-local"></label>
-      <p class="error" id="odoError" role="alert"></p>
-    </div>
-    <footer><button class="primary">บันทึก</button></footer>
-  </form>
 </dialog>
 
 <dialog id="visitDlg" aria-labelledby="visitTitle">

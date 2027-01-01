@@ -37,6 +37,7 @@
     S.odos.sort(Core.byDate);
     S.charges.sort(Core.byDate);
     S.visits.sort(Core.visitOrder);
+    await fillFromCar();
     if (draw) render();
   }
 
@@ -52,13 +53,30 @@
     if (S.samples.length && (S.tab === 'home' || S.tab === 'car')) loadGeo();
   }
 
-  const latestOdo = () => Core.currentOdo([...S.charges, ...S.visits, ...S.odos, ...S.samples]);
+  const latestOdo = () => Core.currentOdo(S.samples.length ? S.samples : [...S.charges, ...S.visits, ...S.odos]);
+  // เติมเลขไมล์ พิกัด และ % แบตของการชาร์จจากข้อมูลรถ เฉพาะช่องที่ว่าง
+  async function fillFromCar() {
+    if (!S.samples.length) return;
+    const first = Core.localStamp(S.samples[0].t - 6e5), ops = [], { tl } = world();
+    for (const [i, c] of S.charges.entries()) {
+      if (isDemo(c) || c.date < first || (has(c.odo) && has(c.lat) && has(c.socAfter))) continue;
+      const f = Core.carFacts(c, tl, S.samples, S.charges), add = {};
+      if (!f) continue;
+      if (!has(c.odo)) add.odo = f.odo;
+      if (!has(c.lat) && has(f.lat)) Object.assign(add, { lat: f.lat, lng: f.lng });
+      if (!has(c.socBefore) && !has(c.socAfter) && has(f.socAfter)) Object.assign(add, { socBefore: f.socBefore, socAfter: f.socAfter });
+      const near = !c.station && has(f.lat) && Core.nearestPlace(S.charges.filter((o) => o.station && has(o.lat) && o.provider === c.provider), f);
+      if (near) add.station = near.station;
+      if (!Object.keys(add).length) continue;
+      S.charges[i] = { ...c, ...add, updatedAt: Math.max(Date.now(), (c.updatedAt || 0) + 1) };
+      ops.push(['charges', 'put', S.charges[i]]);
+    }
+    if (ops.length) { await DB.write(ops); queueSync(); }
+  }
   function driveStats(month) {
+    if (S.samples.length) return Core.carCost(S.samples, S.charges, { month, pack: BATTERY_KWH });
     const b = Core.batteryShare(S.charges, BATTERY_KWH);
-    // ชาร์จที่ยังไม่มีใบเสร็จทำให้ค่าไฟขาด จึงเริ่มนับใหม่หลังครั้งนั้น
-    const gap = Core.missingCharges(S.samples, S.charges).pop(), since = gap ? Core.localStamp(gap.to) : '';
-    const odos = [...S.odos, ...S.samples.filter((x) => has(x.odo) && has(x.soc)).map((x) => ({ date: Core.localStamp(x.t), odo: x.odo, soc: x.soc }))].filter((o) => o.date >= since);
-    const d = Core.distanceStats(S.charges.filter((c) => c.date >= since), { odos, month, pack: BATTERY_KWH, share: b?.plausible ? Math.min(1, b.share) : 0.92 });
+    const d = Core.distanceStats(S.charges, { odos: S.odos, month, pack: BATTERY_KWH, share: b?.plausible ? Math.min(1, b.share) : 0.92 });
     return d && d.km >= 100 ? d : null; // ระยะสั้นกว่านี้ % แบตที่ปัดเศษทำให้ตัวเลขเพี้ยน
   }
   const isDemo = (x) => x.id.startsWith('demo-');
@@ -127,41 +145,17 @@
   const seg = (key, val, label) => `<button data-set="${key}" data-val="${val}" aria-pressed="${S[key] === val}">${label}</button>`;
 
   function driveCard() {
-    const d = driveStats(), last = latestOdo(), points = S.odos.length + S.charges.filter((c) => has(c.odo)).length;
-    const guess = bestPerKm(), kms = [...S.odos, ...S.charges, ...S.samples].map((x) => x.odo).filter(has), gone = kms.length > 1 ? kms.reduce((a, b) => Math.max(a, b)) - kms.reduce((a, b) => Math.min(a, b)) : 0, auto = S.samples.length > 0, stuck = auto || (kms.length > 1 && gone < 100);
+    const d = driveStats(), guess = bestPerKm(), last = latestOdo(), auto = S.samples.length > 0;
+    const odo = S.samples.map((x) => x.odo).filter(has), gone = odo.length ? odo[odo.length - 1] - odo[0] : 0;
+    const head = (v, rough) => `<p class="rate-big">${rough}${fmt(v, 2)} <small>บาทต่อกิโลเมตร</small></p><p>100 บาทวิ่งได้ราว <b>${fmt(100 / v)} กม.</b></p>`;
     const body = d && d.perKm !== null
-      ? `<p class="rate-big">${fmt(d.perKm, 2)} <small>บาทต่อกิโลเมตร</small></p>
-        <p>100 บาทวิ่งได้ราว <b>${fmt(100 / d.perKm)} กม.</b>${d.kwhPer100 !== null ? ` ใช้ไฟ ${fmt(d.kwhPer100, 1)} kWh ต่อ 100 กม.` : ''}</p>
-        <p class="muted">คิดจาก ${fmt(d.km)} กม. ${d.corrected ? 'ปรับตาม % แบตที่เหลือแล้ว' : 'ยังไม่ได้ปรับตาม % แบต'}${d.km < 300 ? ' ระยะยังสั้น ตัวเลขจะนิ่งขึ้นเมื่อวิ่งมากขึ้น' : ''}</p>`
-      : `${guess ? `<p class="rate-big">ราว ${fmt(guess.perKm, 2)} <small>บาทต่อกิโลเมตร</small></p><p>100 บาทวิ่งได้ราว <b>${fmt(100 / guess.perKm)} กม.</b></p>
-        <p class="muted">ค่าประมาณ: รถใช้ไฟ ${CAR_KWH100} kWh ต่อ 100 กม. ตามผู้ผลิต คูณราคาที่คุณจ่ายจริงเฉลี่ย ${fmt(guess.rate, 2)} บาท/kWh รวมไฟที่หายระหว่างชาร์จแล้ว</p>` : ''}
-        <p>${stuck ? auto && gone >= 100 ? 'กำลังรอข้อมูลให้ครบ ใบเสร็จชาร์จต้องมีทั้งค่าใช้จ่ายและ kWh' : `เก็บระยะได้ ${fmt(gone)} กม. ครบ 100 กม. แล้วตัวเลขจะเปลี่ยนเป็นค่าจริง` : !points ? 'จดเลขไมล์กับ % แบตตอนนี้ไว้เป็นจุดตั้งต้น' : d?.missingCost ? `รอค่าใช้จ่ายของการชาร์จ ${d.missingCost} ครั้ง`
-        : `มีจุดตั้งต้นแล้ว จดอีกครั้งหลังขับไปสักพัก`}</p><p class="muted">${auto ? 'เลขไมล์กับ % แบตมาจากรถเอง ไม่ต้องจด' : !points ? 'ครั้งหน้าจดอีกที แอปจะบอกว่าวิ่งกิโลละกี่บาท' : 'ใส่ % แบตทุกครั้งที่จด หรือใส่เลขไมล์ตอนบันทึกการชาร์จ'}</p>`;
-    return `<section class="card stack"><div class="row"><h2>วิ่งกิโลละเท่าไร</h2>${last !== null ? `<span class="muted">เลขไมล์ล่าสุด ${fmt(last)} กม.</span>` : ''}</div>${body}
-      ${auto ? '' : '<div><button class="btn" data-act="newOdo">จดเลขไมล์</button></div>'}
-      ${S.odos.length ? `<details><summary>เลขไมล์ที่จดไว้ ${S.odos.length} ครั้ง</summary><ul class="entries">${[...S.odos].reverse().map((o) => `<li class="row"><span>${fmt(o.odo)} กม.${has(o.soc) ? ` · แบต ${num(o.soc)}%` : ''} <span class="muted">${esc(dayLabel(o.date))} ${esc(o.date.slice(11))}</span></span><button class="link danger" data-act="deleteOdo" data-id="${esc(o.id)}">ลบ</button></li>`).join('')}</ul></details>` : ''}</section>`;
-  }
-  function openOdo() {
-    const f = $('#odoForm');
-    f.reset();
-    f.elements.date.value = nowLocal();
-    f.elements.odo.placeholder = has(latestOdo()) ? fmt(latestOdo()) : '';
-    $('#odoError').textContent = '';
-    $('#odoDlg').showModal();
-  }
-  async function saveOdo() {
-    const e = $('#odoForm').elements;
-    const o = { id: newId(), date: e.date.value.slice(0, 16), odo: Core.parseNum(e.odo.value), soc: Core.parseNum(e.soc.value), updatedAt: Date.now() };
-    const bad = Core.odoConflict([...S.charges, ...S.odos], o);
-    const err = !(o.odo > 0) ? 'ใส่เลขไมล์เป็นตัวเลข' : e.soc.value.trim() && !(has(o.soc) && o.soc >= 0 && o.soc <= 100) ? 'แบตต้องเป็น 0 ถึง 100' : !o.date ? 'ใส่วันและเวลาด้วย'
-      : bad ? (bad.kind === 'low' ? `น้อยกว่าที่จดไว้ก่อนหน้า (${fmt(bad.km)} กม.)` : `มากกว่าที่จดไว้หลังจากนั้น (${fmt(bad.km)} กม.)`) : '';
-    $('#odoError').textContent = err;
-    if (err) return;
-    await DB.write([['odos', 'put', o]]);
-    $('#odoDlg').close();
-    await reload();
-    queueSync();
-    toast('จดเลขไมล์แล้ว');
+      ? head(d.perKm, '') + (d.car
+        ? `<p class="muted">รถใช้ไฟ ${fmt(d.kwhPer100, 1)} kWh ต่อ 100 กม. ผลคลาดได้ราว ±${fmt(Math.max(1, d.error * 100))}% และจะแม่นขึ้นเมื่อวิ่งมากขึ้น</p>
+          <details><summary>คิดอย่างไร</summary><p class="muted">วิ่ง ${fmt(d.km)} กม. ใช้แบต ${fmt(d.pct)}% × จ่ายไฟ ${fmt(d.perPct, 2)} kWh ต่อแบต 1% (${d.measured ? `วัดจากใบเสร็จ ${d.measured} ครั้ง` : 'ค่าประมาณ จนกว่าจะมีใบที่รู้ % แบตก่อนและหลัง'}) × ${fmt(d.price, 2)} บาทต่อ kWh รวมไฟที่หายตอนชาร์จและแบตที่ลดตอนจอดแล้ว</p></details>`
+        : `<p class="muted">คิดจาก ${fmt(d.km)} กม.</p>`)
+      : `${guess ? head(guess.perKm, 'ราว ') + `<p class="muted">ค่าประมาณ: รถใช้ไฟ ${CAR_KWH100} kWh ต่อ 100 กม. ตามผู้ผลิต คูณราคาที่คุณจ่ายจริงเฉลี่ย ${fmt(guess.rate, 2)} บาท/kWh รวมไฟที่หายระหว่างชาร์จแล้ว</p>` : ''}
+        <p>${auto ? `เก็บระยะจากรถได้ ${fmt(gone)} กม. ครบราว 50 กม. แล้วตัวเลขจะเปลี่ยนเป็นค่าจริงเอง` : 'เชื่อมรถแล้วตัวเลขจะเปลี่ยนเป็นค่าจริงเอง'}</p>`;
+    return `<section class="card stack"><div class="row"><h2>วิ่งกิโลละเท่าไร</h2>${last !== null ? `<span class="muted">เลขไมล์ ${fmt(last)} กม.</span>` : ''}</div>${body}</section>`;
   }
 
   function speedCard() {
@@ -581,10 +575,11 @@
     for (const [i, { id }] of list.entries()) {
       toast(`กำลังอ่านใบที่ ${i + 1} จาก ${list.length}`);
       const img = await DB.get('receipts', id);
-      const p = img ? Core.parseReceipt(await OCR.read(img.data), { today: today() }) : {};
+      const p = img ? parse(await OCR.read(img.data)) : {};
       const c = await DB.get('charges', id); // อ่านใหม่เผื่อมีการแก้ระหว่างรอ
       if (!c) continue;
       const add = {};
+      if (!c.station && p.station && (!c.provider || !p.provider || p.provider === c.provider)) add.station = p.station;
       if (!c.end && p.end > c.date && p.end.slice(0, 10) <= Core.shiftDay(c.date.slice(0, 10), 1)) add.end = p.end;
       if (!has(c.listPrice) && p.listPrice > c.cost) add.listPrice = p.listPrice;
       for (const k of ['ref', 'charger', 'peak']) if (!c[k] && p[k]) add[k] = p[k];
@@ -613,6 +608,8 @@
     $('#chargeError').textContent = '';
     $('#receiptInput').value = '';
     f.elements.date.value = c ? c.date : nowLocal();
+    f.elements.odo.value = '';
+    $('#carHint').textContent = has(c?.odo) ? `เลขไมล์ตอนชาร์จ ${fmt(c.odo)} กม.` : !c && S.samples.length ? 'เลขไมล์กับ % แบตจะเติมจากรถให้เองหลังบันทึก' : '';
     if (c) for (const k of ['provider', 'station', 'note', 'cost', 'kwh', 'odo', 'socBefore', 'socAfter', 'end', 'listPrice', 'ref', 'charger', 'peak']) f.elements[k].value = c[k] ?? '';
     $('#places').innerHTML = c ? '' : Core.frequentPlaces(S.charges, 6).map((p) =>
       `<button type="button" data-act="pick" data-provider="${esc(p.provider)}" data-station="${esc(p.station)}" aria-pressed="false">${esc([p.provider, p.station].filter(Boolean).join(' · '))}</button>`).join('');
@@ -635,6 +632,7 @@
   // ---------- อ่านใบเสร็จ ----------
   let scanId = 0; // เปลี่ยนเมื่อเปิดฟอร์มใหม่หรือเลือกรูปใหม่ ผลของรอบเก่าจะถูกทิ้ง
   const touched = new Set(); // ช่องที่ผู้ใช้แก้เอง ห้ามเขียนทับ
+  let shot = ''; // เวลาที่ถ่ายรูป ใช้เมื่อใบเสร็จไม่มีวันที่
   const SCAN_LABEL = { cost: 'ค่าใช้จ่าย', kwh: 'พลังงาน', provider: 'ค่าย', station: 'สถานี', date: 'วันที่', socBefore: '% แบต', end: 'เวลาจบ', listPrice: 'ราคาก่อนลด', charger: 'รหัสตู้', ref: 'เลขอ้างอิง' };
   function setScan(msg, progress) {
     $('#scanStatus').textContent = msg;
@@ -660,6 +658,7 @@
     try {
       const [src, sharp] = [await shrink(file), await shrink(file, 2400)];
       if (id !== scanId) return;
+      shot = await shotTime(file);
       receipt = src;
       showReceipt(src);
       await scanReceipt(sharp);
@@ -675,16 +674,38 @@
     try {
       const text = await OCR.read(src, (p) => { if (id === scanId && p !== null) setScan('กำลังอ่านใบเสร็จ', p); });
       if (id !== scanId) return;
-      fillFrom(text);
+      let r = parse(text);
+      // ยอดหรือ kWh หาย: อ่านอีกรอบด้วยภาพที่ปรับให้คมขึ้น แล้วเติมเฉพาะที่ขาด
+      const odd = (x) => !has(x.cost) || !has(x.kwh) || x.cost / x.kwh > 30 || x.cost / x.kwh < 1;
+      if (odd(r)) {
+        const again = await OCR.read(src, (p) => { if (id === scanId && p !== null) setScan('อ่านยังไม่ครบ ลองอีกรอบ', p); }, true).catch(() => '');
+        if (id !== scanId) return;
+        const r2 = parse(again), joined = parse(`${text}\n${again}`);
+        r = has(r.cost) && has(r.kwh) && !odd(r2) ? { ...r, ...r2 } : { ...r2, ...r, ...(has(r.cost) && !has(r.kwh) && has(joined.kwh) ? { cost: joined.cost, kwh: joined.kwh } : {}) };
+      }
+      fillFrom(r);
       if (batch && !touched.size && sureDup()) { skipped++; await nextReceipt(); }
     } catch (e) {
       console.error(e);
       if (id === scanId) setScan(`${e?.message || 'อ่านรูปไม่สำเร็จ'} แนบรูปไว้ให้แล้ว กรอกเองได้เลย`);
     }
   }
-  function fillFrom(text) {
-    const r = Core.parseReceipt(text, { today: today(), charges: S.charges });
+  const parse = (text) => Core.parseReceipt(text, { today: today(), charges: S.charges });
+  // เวลาถ่ายที่ฝังในรูป (EXIF เก็บเป็นข้อความ) ถ้าไม่มีใช้วันที่ของไฟล์ เว้นแต่เพิ่งถูกสร้างตอนเลือกรูป
+  async function shotTime(file) {
+    const head = new TextDecoder('latin1').decode(await file.slice(0, 262144).arrayBuffer());
+    const m = head.match(/(20[2-4]\d):(0[1-9]|1[0-2]):([0-3]\d) ([0-2]\d):([0-5]\d):[0-5]\d/);
+    const s = m ? `${m[1]}-${m[2]}-${m[3]}T${m[4]}:${m[5]}` : Date.now() - file.lastModified > 12e4 ? Core.localStamp(file.lastModified) : '';
+    return s && s <= nowLocal() ? s : '';
+  }
+  function fillFrom(r) {
     const e = $('#chargeForm').elements;
+    let guess = '';
+    if (!r.day && !editing && !touched.has('date')) {
+      const byCar = Core.undatedCharge(S.samples, S.charges, r.kwh);
+      r.date = byCar || shot || undefined;
+      guess = byCar ? 'ใบนี้ไม่มีวันที่ ใช้เวลาที่รถชาร์จปริมาณใกล้กัน' : shot ? 'ใบนี้ไม่มีวันที่ ใช้เวลาที่ถ่ายรูปแทน ช่วยตรวจเวลาเริ่มชาร์จ' : '';
+    }
     if (r.day) r.date = r.day + 'T' + (r.time || e.date.value.slice(11, 16) || '12:00');
     const got = [];
     for (const k of ['cost', 'kwh', 'provider', 'station', 'date', 'socBefore', 'socAfter', 'end', 'listPrice', 'charger', 'ref', 'peak']) {
@@ -696,8 +717,8 @@
       if (SCAN_LABEL[k]) got.push(SCAN_LABEL[k]);
     }
     const miss = ['cost', 'kwh'].filter((k) => !e[k].value).map((k) => SCAN_LABEL[k]);
-    if (!r.day && !touched.has('date') && !editing) miss.push('วันที่');
-    setScan(got.length ? `อ่านได้: ${got.join(', ')} ตรวจเทียบกับรูปก่อนบันทึก${miss.length ? `\nไม่เจอ: ${miss.join(', ')} ช่วยใส่เอง` : ''}`
+    if (!r.day && !r.date && !touched.has('date') && !editing) miss.push('วันที่');
+    setScan(got.length ? `อ่านได้: ${got.join(', ')} ตรวจเทียบกับรูปก่อนบันทึก${miss.length ? `\nไม่เจอ: ${miss.join(', ')} ช่วยใส่เอง` : ''}${guess ? '\n' + guess : ''}`
       : 'หาข้อมูลในใบเสร็จไม่เจอ ลองรูปที่ชัดและตรงกว่านี้ หรือกรอกเอง');
     hints();
   }
@@ -709,9 +730,9 @@
     return o;
   }
   function hints() {
-    const o = readCharge(), h = $('#rateHint'), g = $('#odoHint');
-    h.className = g.className = 'hint';
-    h.textContent = g.textContent = '';
+    const o = readCharge(), h = $('#rateHint');
+    h.className = 'hint';
+    h.textContent = '';
     if (has(o.cost) && o.kwh > 0) {
       const r = o.cost / o.kwh;
       h.textContent = `ตกหน่วยละ ${fmt(r, 2)} บาท`;
@@ -721,19 +742,11 @@
     }
     const dup = Core.findDuplicate(S.charges, { ...o, id: editing?.id });
     $('#dupHint').textContent = !dup ? '' : dup.sure ? dupText(dup.charge) : 'มีรายการวันเดียวกันยอดเท่ากันอยู่แล้ว ถ้าเป็นคนละครั้งบันทึกต่อได้';
-    const bad = Core.odoConflict([...S.charges, ...S.odos], { ...o, id: editing?.id });
-    if (bad) {
-      g.textContent = bad.kind === 'low' ? `น้อยกว่าครั้งก่อนหน้า (${fmt(bad.km)} กม.)` : `มากกว่าครั้งถัดไป (${fmt(bad.km)} กม.)`;
-      g.classList.add('warn');
-    } else if (!has(o.odo) && !editing) {
-      const last = latestOdo();
-      if (has(last)) g.textContent = `ครั้งล่าสุด ${fmt(last)} กม.`;
-    }
     $('#stations').innerHTML = [...new Set(S.charges.filter((c) => c.station && (!o.provider || c.provider === o.provider)).map((c) => c.station))].map((s) => `<option value="${esc(s)}">`).join('');
     document.querySelectorAll('#places button').forEach((b) => b.setAttribute('aria-pressed', b.dataset.provider === o.provider && b.dataset.station === o.station));
   }
 
-  const NUM_LABEL = { cost: 'ค่าใช้จ่าย', kwh: 'พลังงาน', odo: 'เลขไมล์', socBefore: 'แบตก่อนชาร์จ', socAfter: 'แบตหลังชาร์จ', listPrice: 'ราคาก่อนลด' };
+  const NUM_LABEL = { cost: 'ค่าใช้จ่าย', kwh: 'พลังงาน', socBefore: 'แบตก่อนชาร์จ', socAfter: 'แบตหลังชาร์จ', listPrice: 'ราคาก่อนลด' };
   function numError(form, obj) {
     for (const k in NUM_LABEL) {
       const el = form.elements[k];
@@ -758,7 +771,7 @@
     $('#chargeError').textContent = err;
     if (err) return;
     const id = editing?.id || newId();
-    const c = { ...o, id, hasReceipt: receipt === undefined ? !!editing?.hasReceipt : receipt !== null,
+    const c = { ...o, id, lat: editing?.date === o.date ? editing.lat ?? null : null, lng: editing?.date === o.date ? editing.lng ?? null : null, hasReceipt: receipt === undefined ? !!editing?.hasReceipt : receipt !== null,
       receiptFile: receipt === undefined ? editing?.receiptFile || '' : '', rescanned: receipt === undefined ? !!editing?.rescanned : receipt !== null, updatedAt: Date.now() };
     const ops = [['charges', 'put', c]];
     if (typeof receipt === 'string') ops.push(['receipts', 'put', { id, data: receipt }]);
@@ -851,7 +864,7 @@
       try { text = await navigator.clipboard.readText(); } catch { /* ผู้ใช้ไม่อนุญาตหรือเบราว์เซอร์ไม่รองรับ */ }
       if (!text.trim()) return setScan('ยังไม่มีข้อความที่คัดลอกไว้ เปิดรูปในแอปรูปภาพ กดค้างที่ตัวหนังสือ เลือกทั้งหมด แล้วคัดลอก');
       scanId++;
-      fillFrom(text);
+      fillFrom(parse(text));
     },
     removeReceipt: () => { scanId++; setScan(''); receipt = null; $('#receiptInput').value = ''; showReceipt(null); },
     deleteCharge: async () => {
@@ -861,7 +874,6 @@
     },
     prevMonth: () => { S.month = Core.shiftMonth(S.month, -1); render(); },
     nextMonth: () => { S.month = Core.shiftMonth(S.month, 1); render(); },
-    newOdo: () => openOdo(),
     mapIn: () => map?.zoom(1.8),
     mapOut: () => map?.zoom(1 / 1.8),
     mapMine: () => map?.mine(),
@@ -889,11 +901,6 @@
       if (name === undefined || (!old && !name)) return;
       await DB.write(name ? [['places', 'put', { ...at, ...old, id: old?.id || newId(), name, updatedAt: Date.now() }]]
         : [['places', 'delete', old.id], ['tombs', 'put', { id: 'places:' + old.id, at: Date.now() }]]);
-      await reload(); queueSync();
-    },
-    deleteOdo: async (el) => {
-      if (!confirm('ลบเลขไมล์ที่จดไว้นี้?')) return;
-      await DB.write([['odos', 'delete', el.dataset.id], ['tombs', 'put', { id: 'odos:' + el.dataset.id, at: Date.now() }]]);
       await reload(); queueSync();
     },
     syncNow: () => syncNow(),
@@ -980,7 +987,6 @@
     catch (e) { const el = $('#syncError'); if (el) el.textContent = e.message; b.disabled = false; }
   });
   onSubmit('#visitForm', saveVisit);
-  onSubmit('#odoForm', saveOdo);
   document.addEventListener('input', (ev) => { if (ev.target.id === 'search') { S.query = ev.target.value; $('#placeList').innerHTML = placeList(); } });
   $('#chargeForm').addEventListener('input', (ev) => {
     if (ev.target.name) { touched.add(ev.target.name); ev.target.classList.remove('filled'); }

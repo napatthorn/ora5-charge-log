@@ -207,7 +207,7 @@
       id: c.id, date: c.date, end: isStamp(c.end) ? c.end : '', provider: strOr(c.provider), station: strOr(c.station), note: strOr(c.note),
       kwh: numOr(c.kwh), cost: numOr(c.cost), listPrice: numOr(c.listPrice), odo: numOr(c.odo), socBefore: numOr(c.socBefore), socAfter: numOr(c.socAfter),
       ref: strOr(c.ref), charger: strOr(c.charger), peak: c.peak === 'on' || c.peak === 'off' ? c.peak : '',
-      hasReceipt: !!receiptFile, receiptFile, rescanned: c.rescanned === true, updatedAt: numOr(c.updatedAt) ?? 0,
+      hasReceipt: !!receiptFile, receiptFile, lat: coord(c.lat, 90), lng: coord(c.lng, 180), rescanned: c.rescanned === true, updatedAt: numOr(c.updatedAt) ?? 0,
     };
   }
   function cleanVisit(v) {
@@ -356,21 +356,81 @@
     });
     return [...days.values()].sort((p, q) => (p.day < q.day ? 1 : -1));
   }
-  // ช่วงที่แบตเพิ่มแต่ไม่มีรายการชาร์จใกล้เวลานั้น
-  function missingCharges(samples, charges, { minGain = 5, nearMs = 36e5 } = {}) {
-    const list = samples.filter((x) => has(x.soc)).sort((a, b) => a.t - b.t || a.read - b.read), jumps = [];
+  const seenAt = (x) => Math.max(x.t, x.read ?? 0);
+  const timeOf = (s) => new Date(s).getTime();
+  // ช่วงที่แบตเพิ่มขึ้น (ชาร์จ) รวมช่วงติดกัน from = ครั้งสุดท้ายที่ยังเห็นค่าเดิม
+  function carRises(samples, minGain = 3) {
+    const list = samples.filter((x) => has(x.soc)).sort((a, b) => a.t - b.t || a.read - b.read), out = [];
     for (let i = 1; i < list.length; i++) {
-      const p = list[i - 1], x = list[i], last = jumps[jumps.length - 1];
-      if (x.soc <= p.soc) continue;
-      if (last && last.end === p) { last.to = x.t; last.socTo = x.soc; last.end = x; }
-      else jumps.push({ from: p.t, to: x.t, socFrom: p.soc, socTo: x.soc, lat: x.lat, lng: x.lng, end: x });
+      const p = list[i - 1], x = list[i], last = out[out.length - 1], going = last && last.end === p;
+      if (x.soc < p.soc) continue;
+      if (x.soc === p.soc) { if (going) last.end = x; continue; }
+      if (going) Object.assign(last, { to: x.t, socTo: x.soc, end: x }), last.members.add(x);
+      else out.push({ from: Math.min(seenAt(p), x.t), to: x.t, socFrom: p.soc, socTo: x.soc, lat: x.lat, lng: x.lng, end: x, members: new Set([x]) });
     }
-    return jumps.filter((j) => j.socTo - j.socFrom >= minGain && !charges.some((c) => {
-      const t = new Date(c.date).getTime();
-      return t >= j.from - nearMs && t <= j.to + nearMs;
-    })).map(({ end, ...j }) => j);
+    return out.filter((r) => r.socTo - r.socFrom >= minGain);
   }
-  // สถานที่ที่เคยจอด รวมจุดที่ห่างกันไม่เกิน nearM เรียงตามจำนวนครั้ง คืน at = ลำดับสถานที่ของแต่ละช่วงจอด
+  // ไฟที่จ่ายเงินต่อแบต 1% วัดจากใบเสร็จที่รู้ % ก่อนและหลัง ไม่ต้องรู้ความจุแบตจริง
+  function paidPerPercent(charges, pack = 58.3) {
+    const b = batteryShare(charges, pack);
+    return b && b.plausible ? { kwh: pack / b.share / 100, count: b.count } : { kwh: pack / 0.92 / 100, count: 0 };
+  }
+  // ชาร์จที่ยังไม่มีใบเสร็จ ใบที่ใส่เวลาคลาดแต่วันเดียวกันและปริมาณตรงกัน ถือว่าเป็นใบเดียวกัน
+  function missingCharges(samples, charges, { minGain = 5, nearMs = 36e5 } = {}) {
+    const per = paidPerPercent(charges).kwh;
+    return carRises(samples, minGain).filter((j) => !charges.some((c) => {
+      const t = timeOf(c.date), slack = has(c.kwh) && Math.abs(c.kwh / per - (j.socTo - j.socFrom)) <= 6 ? 432e5 : nearMs;
+      return t >= j.from - slack && t <= j.to + slack;
+    })).map(({ end, members, ...j }) => j);
+  }
+  // ใบเสร็จที่ไม่มีวันที่: หาครั้งที่รถชาร์จปริมาณใกล้กันและยังไม่มีใบ คืนเวลาเริ่มเมื่อมีครั้งเดียวที่เข้าข่าย
+  function undatedCharge(samples, charges, kwh) {
+    if (!(kwh > 0)) return null;
+    const pct = kwh / paidPerPercent(charges).kwh, hit = missingCharges(samples, charges).filter((j) => Math.abs(j.socTo - j.socFrom - pct) <= 5);
+    return hit.length === 1 ? localStamp(hit[0].from) : null;
+  }
+  // เลขไมล์ พิกัด และ % แบตของการชาร์จ จากช่วงที่รถจอดอยู่ตอนนั้น คืน null ถ้ายังไม่แน่ใจ
+  function carFacts(c, timeline, samples, charges = []) {
+    const start = timeOf(c.date), end = c.end ? timeOf(c.end) : null, M = 6e4;
+    const i = timeline.findIndex((x) => x.type === 'stay' && start >= x.from - 10 * M && start <= x.to), x = timeline[i];
+    if (!x || !has(x.odo)) return null;
+    const open = i === timeline.length - 1, next = Math.min(Infinity, ...charges.filter((o) => o.id !== c.id).map((o) => timeOf(o.date)).filter((t) => t > start));
+    if (open && x.to < (end ?? start + 120 * M) + 20 * M) return null; // ยังชาร์จอยู่ รอให้จบก่อน
+    const inside = samples.filter((s) => has(s.soc) && s.t >= x.from && seenAt(s) <= x.to).sort((a, b) => a.t - b.t || a.read - b.read);
+    const before = inside.filter((s) => s.t <= start + 3 * M).pop();
+    const limit = Math.min(next, end ? end + 40 * M : Infinity), after = Math.max(-1, ...inside.filter((s) => s.t > start && s.t <= limit).map((s) => s.soc));
+    const out = { odo: x.odo, lat: x.lat, lng: x.lng, socBefore: null, socAfter: null };
+    if (before && after > before.soc) {
+      const ratio = has(c.kwh) ? ((after - before.soc) * paidPerPercent(charges).kwh) / c.kwh : 1;
+      if (ratio > 0.75 && ratio < 1.25) { out.socBefore = before.soc; out.socAfter = after; } // ไม่ตรงกับ kWh แปลว่าเห็นไม่ครบช่วง
+    }
+    return out;
+  }
+  // ค่าไฟต่อกิโลเมตรจากแบตที่ใช้จริง: %ที่ใช้ x kWh ที่จ่ายต่อ 1% x ราคาต่อ kWh หารด้วยระยะ
+  // นับทุก % ที่ลดลงรวมตอนจอด ช่วงที่ตัวเชื่อมปิดจะใช้เมื่อสมเหตุผลเท่านั้น ไม่งั้นตัดทั้งระยะและไฟออก
+  function carCost(samples, charges, { month = '', pack = 58.3 } = {}) {
+    const list = samples.filter((x) => has(x.odo) && has(x.soc)).sort((a, b) => a.t - b.t || a.read - b.read);
+    const rises = carRises(list), rising = new Set(rises.flatMap((r) => [...r.members])), per = paidPerPercent(charges, pack);
+    let km = 0, pct = 0, lastT = 0;
+    let runs = 1 + rises.filter((r) => !month || localStamp(r.to).slice(0, 7) === month).length; // ปัดเศษ % ได้ราว 1 ต่อช่วง
+    for (let i = 1; i < list.length; i++) {
+      const p = list[i - 1], x = list[i], d = x.odo - p.odo, drop = p.soc - x.soc;
+      if (month && localStamp(x.t).slice(0, 7) !== month) continue;
+      if (d < 0) continue;
+      if (d === 0) { if (!rising.has(x)) pct += drop; continue; }
+      let used = drop;
+      if (rising.has(x) || x.t - seenAt(p) > 18e5) {
+        used += charges.filter((c) => c.kwh > 0 && timeOf(c.date) > seenAt(p) && timeOf(c.date) <= x.t).reduce((a, c) => a + c.kwh / per.kwh, 0);
+        if (d < 10 ? used < -2 || used > 8 : used / d < 0.12 || used / d > 0.6) { runs++; continue; }
+      }
+      km += d; pct += used; lastT = x.t;
+    }
+    if (km < 50 || pct < 10) return null;
+    const recent = (from) => summarize(charges.filter((c) => timeOf(c.date) <= lastT && timeOf(c.date) >= from)).perKwh;
+    const price = (month ? summarize(charges.filter((c) => monthOf(c) === month)).perKwh : null) ?? recent(lastT - 60 * 864e5) ?? summarize(charges).perKwh;
+    return { km, pct, price, perPct: per.kwh, measured: per.count, error: runs / pct, kwhPer100: (pct * pack) / km, perKm: price === null ? null : (pct * per.kwh * price) / km, missingCost: 0, corrected: true, car: true };
+  }
+    // สถานที่ที่เคยจอด รวมจุดที่ห่างกันไม่เกิน nearM เรียงตามจำนวนครั้ง คืน at = ลำดับสถานที่ของแต่ละช่วงจอด
   function carPlaces(timeline, { minStayMin = 10, nearM = 250 } = {}) {
     const list = [], at = new Map();
     for (const x of timeline) {
@@ -512,6 +572,7 @@
     return String(text)
       .replace(/[๐-๙]/g, (d) => String(d.charCodeAt(0) - 0x0e50))
       .replace(/\u0e4d([\u0e48-\u0e4b]?)\u0e32/g, '$1\u0e33')
+      .replace(/น้ามัน/g, 'น้ำมัน')
       .replace(/([\u0e48-\u0e4b])[\u0e48-\u0e4b]\u0e32/g, '$1\u0e33') // "น้้า" ที่ควรเป็น "น้ำ"
       .split(/\r?\n/).map((l) => l.replace(/\s+/g, ' ').trim()).filter(Boolean);
   }
@@ -575,7 +636,7 @@
     const kwhs = [];
     lines.forEach((l, i) => {
       const labelled = /พลังงาน|energy|ปริมาณไฟ/.test(tight[i]) ? 1 : 0;
-      for (const m of l.matchAll(new RegExp('(' + NUM + ')\\s*(?:k\\s?w\\.?\\s?h|หน่วย)', 'gi'))) kwhs.push([2 + labelled, val(m[1])]);
+      for (const m of l.matchAll(new RegExp('(' + NUM + ')\\s*(?:k\\s?w\\.?\\s?h|หน่วย|units?\\b)', 'gi'))) kwhs.push([2 + labelled, val(m[1])]);
       if (ENERGY.test(tight[i]) && !RATE.test(tight[i])) {
         const same = l.match(new RegExp('(?:kWh|พลังงาน[^\\d]*|energy[^\\d]*)\\)?\\s*:?\\s*(' + NUM + ')(?!\\s*(?:บาท|THB|%))', 'i'));
         const s = same ? same[1] : numberBelow(i);
@@ -588,7 +649,7 @@
     // ยอดเงิน ให้คะแนนตามป้ายชื่อ ยอดสุทธิมาก่อนยอดรวม แล้วค่อยเป็นตัวเลขที่มีหน่วยบาท
     const STRONG = /ยอดชำระ|สุทธิ|ทั้งสิ้น|ที่ชำระ|ชำระแล้ว|grandtotal|nettotal|netamount|totalamount|totalpaid|amountpaid|totalprice|totalcost/;
     const WEAK = /ยอดรวม|รวมเงิน|จำนวนเงิน|ค่าชาร์จ|ค่าบริการ|ค่าใช้จ่าย|ค่าไฟ|total|amount|payment|cost/;
-    const SKIP = /ส่วนลด|discount|ก่อน|before|without|excl|credit|topup|referral|reference|refno|หมายเลข|co2|coupon|sub-?total|คงเหลือ|balance|พลังงาน|energy|เวลา|time|duration|เลขที่|point|คะแนน/;
+    const SKIP = /ส่วนลด|ที่ก[ําำ]+หนด|ค่อนภาษี|discount|ก่อน|before|without|excl|credit|topup|referral|reference|refno|หมายเลข|co2|coupon|sub-?total|คงเหลือ|balance|พลังงาน|energy|เวลา|time|duration|เลขที่|point|คะแนน/;
     const money = [];
     lines.forEach((l, i) => {
       const t = tight[i];
@@ -607,9 +668,13 @@
     if (best) {
       out.cost = best[1];
       // ตัวอ่านมักเห็น ฿ เป็นเลข 8 ถ้าราคาต่อหน่วยเพี้ยนไปมากและตัดออกแล้วสมเหตุผล ให้ตัด
-      if (out.kwh && out.cost / out.kwh > 30 && /^8\d/.test(best[2])) {
-        const cut = val(best[2].slice(1));
-        if (cut / out.kwh >= 2 && cut / out.kwh <= 30) out.cost = cut;
+      if (/^8\d/.test(best[2])) {
+        const cut = val(best[2].slice(1)), near = (x) => Math.abs(x - cut) < 0.02;
+        const seen = lines.flatMap((l) => [...l.matchAll(/(?<![\d.,])(\d[\d,]*\.\d\d)(?!\d)/g)].map((m) => m[1])).filter((s) => s !== best[2]);
+        // ไม่มี kWh ให้เทียบ: เชื่อเมื่อยอดเดียวกันโผล่แบบไม่มีเลข 8 หรือก่อนภาษี + ภาษี 7% ลงตัวพอดี
+        const alts = seen.flatMap((s) => (/^8\d/.test(s) ? [val(s), val(s.slice(1))] : [val(s)]));
+        const fits = alts.some(near) || alts.some((a) => near(Math.round(a * 107) / 100) && alts.some((v) => near(a + v)));
+        if (fits || (out.kwh && out.cost / out.kwh > 30 && cut / out.kwh >= 2 && cut / out.kwh <= 30)) out.cost = cut;
       }
       out.cost = Math.round((out.cost + 1e-9) * 100) / 100;
     }
@@ -632,6 +697,12 @@
         const end = time && (f && f.day ? f.day : out.day) + 'T' + time, start = out.day + 'T' + out.time;
         if (end && end > start && Date.parse(end) - Date.parse(start) < 864e5) out.end = end;
       }
+      // "เริ่ม - สิ้นสุด 20:22:11 - 20:35:27" ในบรรทัดเดียว หรือบอกแค่ว่าใช้เวลากี่นาที
+      const two = lines.map((l) => l.match(/(\d{1,2}:\d\d)(?::\d\d)?\s*[-–—]\s*(\d{1,2}:\d\d)(?::\d\d)?/)).find((m) => m && findTime(m[1]) === out.time);
+      const spent = lines.map((l) => l.match(/(?:time\s*spent|charging\s*time|duration)\D*(?:(\d{1,2})\s*h\w*\s*)?(\d{1,3})\s*m/i)).find(Boolean);
+      const plus = (min) => new Date(Date.parse(out.day + 'T' + out.time + 'Z') + min * 6e4).toISOString().slice(0, 16);
+      if (two) { const t = findTime(two[2]), day = t < out.time ? shiftDay(out.day, 1) : out.day; if (t && t !== out.time) out.end = day + 'T' + t; }
+      else if (!out.end && spent && !/successful|receipt/.test(tight.join(' '))) out.end = plus(60 * (+spent[1] || 0) + +spent[2]);
     }
     // ราคาก่อนลด
     if (out.cost) {
@@ -649,7 +720,7 @@
       const m = i < 0 ? null : (lines[i].match(/[A-Z0-9][A-Z0-9-]{3,}/gi) || []).filter((s) => s.length >= min && (s.match(/\d/g) || []).length >= digits).pop();
       return m || '';
     };
-    const ref = code(/referralpayment|refno|referenceno|receiptno|transaction(?:id|no)|เลขที่ใบเสร็จ|เลขที่รายการ|เลขที่อ้างอิง|หมายเลขอ้างอิง/, 8, 4);
+    const ref = code(/referralpayment|refno|referenceno|receiptno|transaction(?:id|no)|เลขที่ใบเสร็จ|เลขที่รายการ|เลขที่อ้างอิง|หมายเลขอ้างอิง|refcode|^no\.?:/, 8, 4);
     if (ref) out.ref = ref;
     const box = code(/(?:รหัส|หมายเลข)(?:หัวชาร|เครื่องชาร|ตู้)|charger(?:id|no|code)|evseid/, 5, 1);
     if (box) out.charger = box;
@@ -660,6 +731,10 @@
       if (m && e) used2[m[1] === 'off' ? 'off' : 'on'] += val(e[1]);
     });
     if (used2.on > 0 !== used2.off > 0) out.peak = used2.on > 0 ? 'on' : 'off';
+    else if (!used2.on && !used2.off) {
+      const fee = tight.filter((t) => /chargingfee|ค่าชาร์จ/.test(t)).join(' '), off = /off-?peak/.test(fee), on = /on-?peak/.test(fee);
+      if (off !== on) out.peak = off ? 'off' : 'on';
+    }
 
     // แบตก่อน–หลัง แบบช่วง เช่น 20% → 80% หรือแยกบรรทัดที่มีป้ายชื่อ
     const all = lines.join('\n');
@@ -680,7 +755,12 @@
     const known = charges.filter((c) => c.station && c.station.length >= 3 && flat.includes(c.station.replace(/\s/g, '').toLowerCase())).sort((a, b) => b.station.length - a.station.length);
     const hit = PROVIDER_PATTERNS.map(([re, name]) => ({ name, at: all.search(re) })).filter((x) => x.at >= 0).sort((a, b) => a.at - b.at)[0];
     const used = charges.find((c) => c.provider && c.provider.length >= 3 && flat.includes(c.provider.replace(/\s/g, '').toLowerCase()));
-    const provider = hit ? hit.name : used ? used.provider : known[0]?.provider;
+    // บางค่ายมีชื่อแค่ในโลโก้ จึงดูจากรูปแบบใบเสร็จ
+    const layout = /refcode:?[a-z]{2}-\d{6}-\d{6}-/.test(flat) ? 'EV Station PluZ' : /chargingfee/.test(flat) && /totalwithoutvat7%|parkingfee\(forcharging\)/.test(flat) ? 'MEA EV' : '';
+    const named = hit ? hit.name : used ? used.provider : layout || known[0]?.provider;
+    // ใช้ชื่อแบบที่เคยบันทึกไว้ เช่น "MEA" กับ "MEA EV" จะได้ไม่แยกเป็นสองค่าย
+    const plain = (s) => s.replace(/\s|ev$/gi, '').toLowerCase();
+    const provider = named && ([...charges].reverse().find((c) => c.provider && plain(c.provider) === plain(named))?.provider || named);
     if (provider) out.provider = provider;
     const st = known.find((c) => !provider || c.provider === provider);
     if (st) out.station = st.station;
@@ -695,6 +775,13 @@
         // ชื่อยาวที่ตัดลงบรรทัดถัดไป: บรรทัดนั้นเป็นไทยล้วนกับเลขสาขา ไม่ใช่ป้ายชื่ออื่น
         else if (/^[ก-๛][ก-๛\s.()]*\d{0,3}$/.test(next) && next.length <= 40 && !LABEL.test(next)) name += ' ' + next;
         if (okName(name)) { out.station = name; break; }
+      }
+      if (!out.station) {
+        // PluZ: โลโก้หน้าชื่อถูกอ่านเป็นตัวอักษรแปลก ๆ ตัดทิ้งแล้วใส่ชื่อเต็ม
+        const ptt = lines.find((l) => /สเต\s?ชั่?น\s*\S{3}/.test(l)), bill = tight.findIndex((t) => /^billfrom:?$/.test(t)), top = tight.findIndex((t) => /summary$/.test(t));
+        if (ptt) out.station = 'พีทีที สเตชั่น ' + ptt.replace(/^.*?สเต\s?ชั่?น\s*/, '').trim();
+        else if (bill >= 0 && okName(lines[bill + 1] || '')) out.station = lines[bill + 1];
+        else if (top >= 0 && top < 4 && findDay(lines[top + 2] || '', today) && okName(lines[top + 1])) out.station = lines[top + 1].replace(/\s+[^\s\d]{1,2}$/, '');
       }
       if (!out.station) {
         const line = lines.find((l) => /^(?:สถานีบริการ|ปั๊ม)/.test(l) && okName(l)) || lines.find((l) => /^(?:ต\.|ตำบล|แขวง).*(?:อ\.|อำเภอ|เขต|จ\.|จังหวัด)/.test(l) && okName(l));
@@ -714,5 +801,5 @@
     return out;
   }
 
-  return { has, monthOf, byDate, isPending, parseNum, shiftMonth, shiftDay, summarize, distanceStats, monthlySeries, rankBy, frequentPlaces, currentOdo, odoConflict, toCSV, parseBackup, parseSync, syncText, mergeSync, findDuplicate, metersBetween, carTimeline, parseCar, localStamp, carDays, missingCharges, carPlaces, carRoutes, viaPoints, nearestTambon, nearestPlace, minutesOf, avgKw, savedOf, speedRank, batteryShare, estimatePerKm, cheapestSwitch, timeBands, records, KINDS, lastDay, nightsOf, visitOrder, trips, landmarks, visitsCSV, parseReceipt, niceTicks };
+  return { has, monthOf, byDate, isPending, parseNum, shiftMonth, shiftDay, summarize, distanceStats, monthlySeries, rankBy, frequentPlaces, currentOdo, odoConflict, toCSV, parseBackup, parseSync, syncText, mergeSync, findDuplicate, metersBetween, carTimeline, parseCar, localStamp, carDays, carRises, missingCharges, carFacts, undatedCharge, paidPerPercent, carCost, carPlaces, carRoutes, viaPoints, nearestTambon, nearestPlace, minutesOf, avgKw, savedOf, speedRank, batteryShare, estimatePerKm, cheapestSwitch, timeBands, records, KINDS, lastDay, nightsOf, visitOrder, trips, landmarks, visitsCSV, parseReceipt, niceTicks };
 });

@@ -347,3 +347,68 @@ test('แผนที่: จุดศูนย์กลางทุกตำบ
   }
   assert.equal(M.visited(map, [[13.7516, 100.4927], [13.7517, 100.4927], [18.788, 98.985], [35, 139]]).size, 2);
 });
+
+test('ใบเสร็จ MEA แบบ units: ฿ ถูกอ่านเป็น 8 และชื่อสถานีไม่มีป้าย', () => {
+  const r = C.parseReceipt('Receipt detail\nPayment Successful\n20 Dec 2026, 08:10\nNo.: R-111122223333\nBill from\nCJ Test 9\nSome Road\nItem Price\n12.5000 units (kWh)\nCharging Fee • Off-peak 93.75\n(B87.5000/unit)\nTotal 893.75\nVat (7%) B6.13\nTotal without VAT 7% B87.62', { today: '2027-01-01' });
+  assert.deepEqual([r.cost, r.kwh, r.station, r.provider, r.peak, r.ref], [93.75, 12.5, 'CJ Test 9', 'MEA EV', 'off', 'R-111122223333']);
+});
+
+test('฿ เป็น 8 โดยไม่มี kWh: เชื่อเมื่อมียอดอื่นยืนยัน ไม่งั้นไม่แตะยอดจริง', () => {
+  const p = (t) => C.parseReceipt(t, { today: '2027-01-01' }).cost;
+  assert.equal(p('Charging Fee 93.75\nTotal 893.75'), 93.75);
+  assert.equal(p('Total 8100.00\nVat (7%) 86.54\nbefore tax 893.46'), 100);
+  assert.equal(p('Total 850.00'), 850);
+});
+
+test('ใบเสร็จหน้า Summary: ชื่อสถานีบนสุด และเวลาจบจากเวลาที่ใช้', () => {
+  const r = C.parseReceipt('Summary\nCJ Test 12 ร\n16 Dec 2026 @ 07:27\nCompleted\nTime Spent 20m\nEnergy 20.0000 kWh\nCharging Fee (Unit)\nOff-Peak 20.0000 kWh B150.00\nParking Fee (For Charging)\nTotal B150.00', { today: '2027-01-01', charges: [{ provider: 'MEA' }] });
+  assert.deepEqual([r.station, r.end, r.provider], ['CJ Test 12', '2026-12-16T07:47', 'MEA']);
+});
+
+test('ใบเสร็จ PluZ: ชื่อปั๊ม เวลาจบ และไม่เอาวงเงินที่กำหนดเป็นยอด', () => {
+  const r = C.parseReceipt('Ref code : WK-261220-202208-00001-A-100001\nSv WAR สเตชั่น บจ.ทดสอบ (ขาเข้า)\nวันที่ 20 ธ.ค. 69\nค่าชาร์จต่อครั้งที่กําหนด ฿3,000.00\nระยะเวลาเริ่ม - สิ้นสุด 23:50:11 - 00:05:27 น.\nพลังงานที่ได้รับทั้งหมด 20.000 kWh\nค่าชาร์จประจุ 8150.00', { today: '2027-01-01' });
+  assert.deepEqual([r.cost, r.station, r.provider, r.end], [150, 'พีทีที สเตชั่น บจ.ทดสอบ (ขาเข้า)', 'EV Station PluZ', '2026-12-21T00:05']);
+});
+
+// จำลองรถ: ใช้ไฟจริงที่รู้ค่า ตัวเชื่อมอ่านทุก 5 นาทีและปัด % เป็นจำนวนเต็ม
+function drive({ days, kwh100, gap }) {
+  const pack = 58, loss = 0.9, price = 7, samples = [], charges = [];
+  let odo = 1000, soc = 80, t = T('2027-02-01T00:00'), paid = 0;
+  const step = (km, add = 0) => { t += 3e5; odo += km; soc += (add * 100) / pack - (km * kwh100) / pack - 0.0005; if (!gap || !gap(t)) samples.push({ t, read: t, odo: Math.floor(odo), soc: Math.round(soc), lat: 14, lng: 100 }); };
+  for (let d = 0; d < days; d++) {
+    for (let i = 0; i < 84; i++) step(0);
+    for (let i = 0; i < 9; i++) step(5);
+    for (let i = 0; i < 90; i++) step(0);
+    for (let i = 0; i < 9; i++) step(5);
+    const dc = d % 2, n = soc < 55 ? Math.round(((85 - soc) * pack) / 100 / (dc ? 4 : 0.5)) : 0, from = Math.round(soc), at = t;
+    for (let i = 0; i < n; i++) step(0, dc ? 4 : 0.5);
+    if (n) { const k = (n * (dc ? 4 : 0.5)) / loss; paid += k; charges.push({ ...ch('2027-02-01', { kwh: k, cost: k * price }), date: C.localStamp(at + 6e4), socBefore: from, socAfter: Math.round(soc) }); }
+  }
+  return { samples, charges, truth: (kwh100 / 100 / loss) * price, km: odo - 1000 };
+}
+test('บาท/กม. จากรถ: ใกล้ค่าจริงแม้ % แบตปัดเศษ ชาร์จช้าเร็วปนกัน', () => {
+  const s = drive({ days: 10, kwh100: 15 }), r = C.carCost(s.samples, s.charges);
+  assert.ok(Math.abs(r.perKm / s.truth - 1) < 0.04, `${r.perKm} ${s.truth}`);
+  assert.ok(Math.abs(r.km - s.km) < 2);
+  assert.ok(r.error < 0.06, String(r.error));
+});
+test('บาท/กม. จากรถ: ตัวเชื่อมปิดบางช่วงและใบเสร็จหาย ก็ไม่เพี้ยน', () => {
+  const s = drive({ days: 14, kwh100: 17, gap: (t) => new Date(t).getDate() % 4 === 0 });
+  const r = C.carCost(s.samples, s.charges.filter((_, i) => i !== 2));
+  assert.ok(Math.abs(r.perKm / s.truth - 1) < 0.07, `${r.perKm} ${s.truth}`);
+});
+test('ข้อมูลรถน้อยไป ยังไม่ตอบตัวเลข', () => {
+  assert.equal(C.carCost([car('2027-01-01T07:00'), car('2027-01-01T08:00', { odo: 120, soc: 75 })], [ch('2027-01-01', { kwh: 10, cost: 70 })]), null);
+});
+
+test('เติมข้อมูลการชาร์จจากรถ: รอให้ชาร์จจบ และไม่เติม % ที่ขัดกับ kWh', () => {
+  const s = [car('2027-01-01T07:00', { soc: 90 }), car('2027-01-01T09:00', { odo: 150, soc: 40, lat: 14.5 }), car('2027-01-01T09:20', { odo: 150, soc: 60, lat: 14.5 }), car('2027-01-01T09:35', { odo: 150, soc: 80, lat: 14.5 })];
+  const c = { ...ch('2027-01-01', { kwh: 25.4 }), date: '2027-01-01T09:05', end: '2027-01-01T09:34' };
+  assert.equal(C.carFacts(c, C.carTimeline(s), s), null);
+  s.push(car('2027-01-01T11:00', { odo: 190, soc: 65, lat: 14.9 }));
+  assert.deepEqual(C.carFacts(c, C.carTimeline(s), s), { odo: 150, lat: 14.5, lng: 100, socBefore: 40, socAfter: 80 });
+  assert.equal(C.carFacts({ ...c, kwh: 10 }, C.carTimeline(s), s).socAfter, null);
+  assert.equal(C.carFacts({ ...c, date: '2026-12-30T09:05' }, C.carTimeline(s), s), null);
+  assert.equal(C.undatedCharge(s, [], 25.4), '2027-01-01T09:00');
+  assert.equal(C.undatedCharge(s, [], 9), null);
+});
