@@ -38,6 +38,7 @@
     S.charges.sort(Core.byDate);
     S.visits.sort(Core.visitOrder);
     await fillFromCar();
+    await addHomeCharges();
     if (draw) render();
   }
 
@@ -50,7 +51,7 @@
     if (S.tab === 'home') drawChart();
     if (S.tab === 'car') loadShapes();
     mountMap();
-    if (S.samples.length && (S.tab === 'home' || S.tab === 'car')) loadGeo();
+    if (S.samples.length) loadGeo();
   }
 
   const latestOdo = () => Core.currentOdo(S.samples.length ? S.samples : [...S.charges, ...S.visits, ...S.odos]);
@@ -59,19 +60,48 @@
     if (!S.samples.length) return;
     const first = Core.localStamp(S.samples[0].t - 6e5), ops = [], { tl } = world();
     for (const [i, c] of S.charges.entries()) {
-      if (isDemo(c) || c.date < first || (has(c.odo) && has(c.lat) && has(c.socAfter))) continue;
+      if (isDemo(c) || c.date < first || (has(c.odo) && has(c.lat) && has(c.socAfter) && (c.station || c.auto))) continue;
       const f = Core.carFacts(c, tl, S.samples, S.charges), add = {};
-      if (!f) continue;
-      if (!has(c.odo)) add.odo = f.odo;
+      if (!f && !has(c.lat)) continue;
+      const at = has(c.lat) ? c : f;
+      if (f && !has(c.odo)) add.odo = f.odo;
       if (!has(c.lat) && has(f.lat)) Object.assign(add, { lat: f.lat, lng: f.lng });
-      if (!has(c.socBefore) && !has(c.socAfter) && has(f.socAfter)) Object.assign(add, { socBefore: f.socBefore, socAfter: f.socAfter });
-      const near = !c.station && has(f.lat) && Core.nearestPlace(S.charges.filter((o) => o.station && has(o.lat) && o.provider === c.provider), f);
-      if (near) add.station = near.station;
+      if (!has(c.socBefore) && !has(c.socAfter) && has(f?.socAfter)) Object.assign(add, { socBefore: f.socBefore, socAfter: f.socAfter });
+      const near = !c.station && !c.auto && c.provider !== Core.HOME && stationFor(at, c.provider);
+      if (near?.station) add.station = near.station;
       if (!Object.keys(add).length) continue;
       S.charges[i] = { ...c, ...add, updatedAt: Math.max(Date.now(), (c.updatedAt || 0) + 1) };
       ops.push(['charges', 'put', S.charges[i]]);
     }
     if (ops.length) { await DB.write(ops); queueSync(); }
+  }
+  // ชื่อที่ชาร์จจากพิกัด: ที่เคยชาร์จ > ชื่อที่ตั้งเอง > แผนที่ในเครื่อง
+  function stationFor(at, provider = '') {
+    if (!has(at?.lat)) return null;
+    const past = Core.nearestPlace(S.charges.filter((o) => o.station && has(o.lat) && (!provider || o.provider === provider)), at);
+    if (past) return { provider: past.provider, station: past.station };
+    const own = Core.nearestPlace(S.places, at), map = Core.stationAt(stations, at, provider), area = geo && Core.nearestTambon(geo, at)?.label;
+    if (own) return { provider: map?.provider || '', station: own.name };
+    return map && { provider: map.provider, station: [map.name, map.name && area].filter(Boolean).join(' ') };
+  }
+  async function addHomeCharges() {
+    if (!S.samples.length || !S.places.some((p) => p.rate > 0)) return;
+    const add = Core.homeCharges(S.samples, S.charges, S.places, await DB.all('tombs'), { pack: BATTERY_KWH });
+    if (!add.length) return;
+    await DB.write(add.map((c) => ['charges', 'put', c]));
+    const ids = new Set(add.map((c) => c.id));
+    S.charges = [...S.charges.filter((c) => !ids.has(c.id)), ...add].sort(Core.byDate);
+    queueSync();
+  }
+  // ครั้งที่รถชาร์จเสร็จแล้วแต่ยังไม่มีใบเสร็จ
+  const waiting = () => Core.missingCharges(S.samples, S.charges).filter((m) => m.done && Date.now() - m.to < 30 * 864e5).reverse();
+  function waitingCard() {
+    const list = waiting();
+    return list.length ? `<section class="card stack"><h2>รถชาร์จแล้ว รอใบเสร็จ</h2><ul class="entries">${list.map((m) => {
+      const s = stationFor(m), name = [s?.provider, s?.station].filter(Boolean).join(' · ') || (has(m.lat) ? placeLabel(m) : 'ไม่ทราบที่ชาร์จ');
+      return `<li class="wait"><p><b>${esc(name)}</b> ${mapPin(m)}</p><p class="muted">${[`${dayLabel(Core.localStamp(m.from))} ${clock(m.from)}–${clock(m.to)}`, `${fmt(m.socFrom)}→${fmt(m.socTo)}%`, m.kind && `${m.kind} ราว ${fmt(m.kw)} kW`].filter(Boolean).join(' · ')}</p>
+        <p><button class="link" data-act="newFrom" data-from="${m.from}">ใส่ใบเสร็จ</button>${m.kind !== 'DC' && has(m.lat) ? ` <button class="link" data-act="namePlace" data-home="1" data-lat="${m.lat}" data-lng="${m.lng}">ที่นี่คือบ้าน</button>` : ''}</p></li>`;
+    }).join('')}</ul></section>` : '';
   }
   function driveStats(month) {
     if (S.samples.length) return Core.carCost(S.samples, S.charges, { month, pack: BATTERY_KWH });
@@ -106,7 +136,7 @@
     return `<div class="stack"><div class="row"><h1>ORA 5</h1><button class="icon" data-tab="data" aria-label="ตั้งค่าและข้อมูล"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg></button></div>${installNotice()}${demoNotice()}
       ${!S.sync && S.charges.some((c) => !isDemo(c)) ? '<div class="notice row"><span>ข้อมูลอยู่ในเครื่องนี้เครื่องเดียว</span><button class="link" data-tab="data">ตั้งค่าสำรองอัตโนมัติ</button></div>'
         : S.sync && S.syncError ? `<div class="notice row"><span>ยังไม่ได้สำรอง: ${esc(S.syncError)}</span><button class="link" data-tab="data">ดู</button></div>` : ''}
-      ${carCard()}<section class="card hero">
+      ${carCard()}${waiting().length ? `<div class="notice row"><span>รถชาร์จแล้ว ${waiting().length} ครั้ง รอใบเสร็จ</span><button class="link" data-tab="list">ดู</button></div>` : ''}<section class="card hero">
       <div class="monthbar">
         <button data-act="prevMonth" aria-label="เดือนก่อนหน้า">‹</button>
         <h2>${monthLong(S.month)}</h2>
@@ -149,7 +179,8 @@
     const odo = S.samples.map((x) => x.odo).filter(has), gone = odo.length ? odo[odo.length - 1] - odo[0] : 0;
     const head = (v, rough) => `<p class="rate-big">${rough}${fmt(v, 2)} <small>บาทต่อกิโลเมตร</small></p><p>100 บาทวิ่งได้ราว <b>${fmt(100 / v)} กม.</b></p>`;
     const body = all
-      ? head(all.perKm, '') + `<p class="muted">จ่ายค่าชาร์จ ${fmt(all.cost)} บาท จาก ${all.count} ครั้ง ÷ เลขไมล์รวม ${fmt(all.km)} กม. (ซื้อไฟ ${fmt(all.paidPer100, 1)} kWh ต่อ 100 กม.)</p>
+      ? head(all.perKm, '') + `<p class="muted">จ่ายค่าชาร์จ ${fmt(all.cost)} บาท จาก ${all.count} ครั้ง ÷ เลขไมล์รวม ${fmt(all.km)} กม. = ${fmt(all.cashPerKm, 2)} บาท</p>
+        ${all.drop ? `<p class="muted">${all.drop > 0 ? 'บวก' : 'หัก'}ไฟในแบตที่${all.drop > 0 ? 'ใช้ไปจากตอนรับรถ' : 'เหลือมากกว่าตอนรับรถ'} ${fmt(Math.abs(all.drop))}% ราว ${fmt(Math.abs(all.extra))} บาท ได้ ${fmt(all.perKm, 2)} บาท</p>` : ''}
         <p class="muted">ถูกต้องเมื่อบันทึกการชาร์จครบตั้งแต่ออกรถ ถ้ามีครั้งที่ไม่ได้บันทึก ค่าจริงจะสูงกว่านี้</p>`
       : d && d.perKm !== null
       ? head(d.perKm, '') + (d.car
@@ -219,8 +250,9 @@
   function entryRow(c) {
     const pend = Core.isPending(c);
     const title = [c.provider, c.station].filter(Boolean).join(' · ') || 'ยังไม่ระบุที่ชาร์จ';
-    const meta = [dayLabel(c.date) + ' ' + c.date.slice(11), has(c.kwh) && num(c.kwh) + ' kWh',
-      has(c.socBefore) && has(c.socAfter) && `${num(c.socBefore)}→${num(c.socAfter)}%`, Core.avgKw(c) !== null && fmt(Core.avgKw(c)) + ' kW', Core.savedOf(c) && 'ลด ' + num(Core.savedOf(c)), has(c.odo) && num(c.odo) + ' กม.'].filter(Boolean).join(' · ');
+    const where = !c.station && !c.auto && has(c.lat) && placeLabel(c);
+    const meta = [where, dayLabel(c.date) + ' ' + c.date.slice(11), has(c.kwh) && num(c.kwh) + ' kWh',
+      has(c.socBefore) && has(c.socAfter) && `${num(c.socBefore)}→${num(c.socAfter)}%`, Core.chargeKind(c) && `${Core.chargeKind(c)}${c.auto ? '' : ' ' + fmt(Core.avgKw(c)) + ' kW'}`, c.auto && 'ประมาณจาก % แบต', Core.savedOf(c) && 'ลด ' + num(Core.savedOf(c)), has(c.odo) && num(c.odo) + ' กม.'].filter(Boolean).join(' · ');
     return `<li><button class="entry charge" data-act="edit" data-id="${esc(c.id)}"><span class="av" aria-hidden="true">${esc((c.provider || '?').replace(/^ชาร์จที่/, '').slice(0, 2))}</span><span class="title">${esc(title)}</span>
       <span class="amt">${has(c.cost) ? fmt(c.cost, Number.isInteger(c.cost) ? 0 : 2) + ' บาท' : ''} ${pend ? '<span class="tag">กรอกต่อ</span>' : ''}</span>
       <span class="muted">${esc(meta)}${c.socAfter > c.socBefore && has(c.socBefore) ? `<span class="soc"><i style="left:${c.socBefore}%;width:${c.socAfter - c.socBefore}%"></i></span>` : ''}</span><span class="muted">${!pend && c.kwh > 0 ? fmt(c.cost / c.kwh, 2) + ' /kWh' : ''}</span></button></li>`;
@@ -230,7 +262,7 @@
     const groups = {};
     for (const c of S.charges) (groups[Core.monthOf(c)] ||= []).push(c);
     const pend = S.charges.filter(Core.isPending);
-    return `<div class="stack"><h1>ประวัติการชาร์จ</h1>${demoNotice()}
+    return `<div class="stack"><h1>ประวัติการชาร์จ</h1>${demoNotice()}${waitingCard()}
       ${pend.length ? `<section class="card"><h2>รอกรอกให้ครบ</h2><ul class="entries">${pend.map(entryRow).join('')}</ul></section>` : ''}
       ${Object.keys(groups).sort().reverse().map((m) => `<section class="card"><div class="row"><h2>${monthLong(m)}</h2><span class="muted">${fmt(Core.summarize(groups[m]).cost)} บาท</span></div>
         <ul class="entries">${[...groups[m]].reverse().map(entryRow).join('')}</ul></section>`).join('')}</div>`;
@@ -241,17 +273,22 @@
   const span = (ms) => { const m = Math.max(0, Math.round(ms / 6e4)), h = Math.floor(m / 60); return h >= 48 ? `${Math.floor(h / 24)} วัน ${h % 24} ชม.` : h ? `${h} ชม.${m % 60 ? ` ${m % 60} นาที` : ''}` : `${m} นาที`; };
   const pinUrl = (p) => `https://www.google.com/maps/search/?api=1&query=${p.lat},${p.lng}`;
   const mapPin = (p) => (has(p.lat) ? `<a class="pin" href="${esc(pinUrl(p))}" target="_blank" rel="noopener noreferrer">แผนที่</a>` : '');
-  let geo = null, geoBusy = false;
+  let geo = null, geoBusy = false, stations = []; // stations มาจาก OpenStreetMap เก็บในแอป จึงไม่ส่งพิกัดรถออกไป
   async function loadGeo() {
     if (geo || geoBusy) return;
     geoBusy = true;
-    try { const r = await fetch('geo.json'); if (r.ok) { geo = await r.json(); render(); } } catch { /* ไม่มีชื่อตำบลก็ยังเปิดแผนที่ได้ */ }
+    try {
+      const [r, s] = await Promise.all([fetch('geo.json'), fetch('stations.json').catch(() => null)]);
+      if (s?.ok) stations = await s.json();
+      if (r.ok) { geo = await r.json(); await reload(); }
+    } catch { /* ไม่มีชื่อตำบลก็ยังเปิดแผนที่ได้ */ }
     geoBusy = false;
   }
   // จุดที่เคยชาร์จ จับคู่จากเวลาที่จอดกับเวลาในใบเสร็จ
   function chargeSpots(timeline) {
     const stays = timeline.filter((x) => x.type === 'stay' && has(x.lat));
     return S.charges.flatMap((c) => {
+      if (c.station && has(c.lat)) return [{ name: c.station, lat: c.lat, lng: c.lng }];
       const t = new Date(c.date).getTime(), s = (c.station || c.provider) && stays.find((x) => t >= x.from - 6e5 && t <= x.to);
       return s ? [{ name: c.station || c.provider, lat: s.lat, lng: s.lng }] : [];
     });
@@ -267,7 +304,7 @@
     const any = (keys, open) => { const v = keys.map((k) => c[k]); return v.some((x) => has(x) && open(x)) ? true : v.every(has) ? false : null; };
     const doors = any(['doorFL', 'doorFR', 'doorRL', 'doorRR', 'trunk'], (x) => x === 1), wins = any(['winFL', 'winFR', 'winRL', 'winRR'], (x) => x !== 1);
     return [has(c.lock) && (c.lock === 0 ? ['ล็อกแล้ว'] : ['ยังไม่ล็อก', 1]), doors !== null && (doors ? [c.trunk === 1 ? 'ฝาท้ายเปิดอยู่' : 'ประตูเปิดอยู่', 1] : ['ประตูปิดครบ']),
-      wins !== null && (wins ? ['กระจกเปิดอยู่', 1] : ['กระจกปิดครบ']), c.ac === 1 && ['เปิดแอร์อยู่'], c.charging === 1 ? ['กำลังชาร์จ'] : c.plug === 1 && ['เสียบสายอยู่']].filter(Boolean);
+      wins !== null && (wins ? ['กระจกเปิดอยู่', 1] : ['กระจกปิดครบ']), c.ac === 1 && ['เปิดแอร์อยู่'], c.charging === 1 ? [`กำลังชาร์จ${c.chargeMin > 0 ? ` เหลือราว ${span(c.chargeMin * 6e4)}` : ''}`] : c.charging === 3 ? ['ชาร์จเสร็จแล้ว'] : c.charging === 6 ? ['ชาร์จขัดข้อง', 1] : c.charging === 2 || c.charging === 5 ? ['เสียบสายแล้ว รอไฟ'] : c.plug === 1 && ['เสียบสายอยู่']].filter(Boolean);
   }
   function carCard() {
     const c = S.samples[S.samples.length - 1];
@@ -356,12 +393,10 @@
   }
   function carHistory() {
     const { spots, days, drives } = world(), shown = days.slice(0, S.days);
-    const miss = Core.missingCharges(S.samples, S.charges).filter((m) => Date.now() - m.to < 14 * 864e5);
     const row = (x) => x.type === 'drive'
       ? `<li class="leg"><p>${x.vague ? `ออกหลัง ${clock(x.from)} ถึง ${clock(x.to)}` : `ขับ ${span(x.to - x.from)}`} · ${!has(x.km) ? 'ไม่ทราบระยะ' : x.km < 1 ? 'ไม่ถึง 1 กม.' : fmt(x.km) + ' กม.'}${x.socUsed > 0 ? ` · ใช้แบต ${fmt(x.socUsed)}%` : ''}</p>${x.path.length > 1 ? `<p>${focusButton(drives.findIndex((d) => d.to === x.to), 'drive')} ${navLink(x.path, 'นำทางทางเดิม')}</p>` : ''}</li>`
       : `<li class="halt"><p>${nameButton(x, spots)} ${mapPin(x)}</p><p class="muted">${x.before && x.after ? 'จอดทั้งวัน' : x.before ? (x.open ? `จอดข้ามคืน อ่านล่าสุด ${clock(x.to)}` : `จอดข้ามคืน ออก ${clock(x.to)}`) : x.after ? `ถึง ${clock(x.from)} จอดข้ามคืน` : x.open ? `ถึง ${clock(x.from)} ยังจอดอยู่ตอนอ่านล่าสุด ${clock(x.to)}` : `${clock(x.from)} – ${clock(x.to)}`}${x.to - x.from >= 6e4 ? ` · รวม ${span(x.to - x.from)}` : ''}${x.socTo - x.socFrom >= 3 ? ` · แบตเพิ่ม ${fmt(x.socFrom)}→${fmt(x.socTo)}%` : ''}</p></li>`;
-    return `${miss.map((m) => `<div class="notice row"><span>แบตเพิ่ม ${fmt(m.socFrom)}→${fmt(m.socTo)}% เมื่อ ${dayLabel(Core.localStamp(m.to))} ${clock(m.to)} แต่ยังไม่มีใบเสร็จ</span><button class="link" data-act="new">ใส่ใบเสร็จ</button></div>`).join('')}
-      ${shown.map((d) => `<section class="card stack"><div><h2>${asDate(d.day).toLocaleDateString('th-TH', { weekday: 'long', day: 'numeric', month: 'short' })}</h2>
+    return `${shown.map((d) => `<section class="card stack"><div><h2>${asDate(d.day).toLocaleDateString('th-TH', { weekday: 'long', day: 'numeric', month: 'short' })}</h2>
         <p class="muted">${d.items.some((x) => x.type === 'drive') ? [`วิ่ง ${fmt(d.km)} กม.`, d.driveMs && `ขับ ${span(d.driveMs)}`, d.socUsed && `ใช้แบต ${fmt(d.socUsed)}%`, d.km >= 50 && d.socUsed >= 5 && `ราว ${fmt((d.socUsed / 100) * BATTERY_KWH / d.km * 100, 1)} kWh/100 กม.`].filter(Boolean).join(' · ') : 'ไม่ได้ขับ'}</p></div>
         <ol class="line">${d.items.map(row).join('')}</ol></section>`).join('')}
       ${days.length > shown.length ? '<button class="btn" data-act="moreDays">ดูวันก่อนหน้า</button>' : ''}
@@ -373,7 +408,7 @@
   const shareOf = () => { const b = Core.batteryShare(S.charges, BATTERY_KWH); return b?.plausible ? Math.min(1, b.share) : 0.92; };
   // ค่าจริงจากเลขไมล์ถ้ามี ไม่งั้นค่าประมาณ
   function bestPerKm() {
-    const d = driveStats(), odo = S.samples.length ? latestOdo() : null, all = odo && Core.lifetimeCost(S.charges.filter((c) => !isDemo(c)), odo);
+    const d = driveStats(), odo = S.samples.length ? latestOdo() : null, all = odo && Core.lifetimeCost(S.charges.filter((c) => !isDemo(c)), odo, { socStart: S.odos.find((o) => o.id === 'delivery')?.soc ?? null, socNow: [...S.samples].reverse().find((x) => has(x.soc))?.soc ?? null, pack: BATTERY_KWH });
     // ระยะที่เก็บจากรถยังสั้น % แบตปัดเศษมีผลมาก ใช้ยอดรวมตั้งแต่ออกรถก่อน
     if (d && d.perKm !== null && (d.km >= 300 || !all)) return { perKm: d.perKm, real: true, drive: d };
     if (all) return { perKm: all.perKm, real: true, all };
@@ -540,6 +575,7 @@
       <p class="muted">การชาร์จ ${fmt(S.charges.length)} รายการ${S.visits.length ? ` และสถานที่ ${fmt(S.visits.length)} บันทึก` : ''}</p>
       ${syncCard()}
       ${old ? `<section class="card stack"><h2>เติมข้อมูลจากใบเสร็จเดิม</h2><p class="muted">มี ${old} ใบที่บันทึกก่อนแอปรู้จักเวลาจบ ส่วนลด และรหัสตู้ แอปจะอ่านซ้ำและเติมเฉพาะช่องที่ว่าง ไม่แก้ยอดเงินหรือ kWh</p><div><button class="btn" data-act="rescan">อ่านใบเสร็จเดิมอีกครั้ง</button></div></section>` : ''}
+      <p class="muted">ชื่อปั๊ม ห้าง และตู้ชาร์จบางส่วนมาจาก © ผู้ร่วมสร้าง <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap</a> เก็บไว้ในแอป ไม่ส่งตำแหน่งรถออกไป</p>
       <section class="card stack"><h2>ไฟล์สำรอง</h2>
         <p class="muted">เก็บเป็นไฟล์เดียวรวมรูปทั้งหมด เผื่อไม่อยากใช้ GitHub หรืออยากมีอีกสำเนา</p>
         <div class="row" style="justify-content:flex-start"><button class="btn" data-act="backup">บันทึกไฟล์สำรอง</button>
@@ -598,7 +634,9 @@
   }
 
   // ---------- ฟอร์มการชาร์จ ----------
-  async function openCharge(c) {
+  let carSession = null; // เปิดฟอร์มจากครั้งที่รถชาร์จ ใช้เวลาจากรถถ้าใบเสร็จไม่มีวันที่
+  async function openCharge(c, from) {
+    carSession = from || null;
     const f = $('#chargeForm');
     f.reset();
     editing = c || null;
@@ -614,9 +652,14 @@
     $('#receiptInput').value = '';
     f.elements.date.value = c ? c.date : nowLocal();
     f.elements.odo.value = '';
-    $('#carHint').textContent = has(c?.odo) ? `เลขไมล์ตอนชาร์จ ${fmt(c.odo)} กม.` : !c && S.samples.length ? 'เลขไมล์กับ % แบตจะเติมจากรถให้เองหลังบันทึก' : '';
+    $('#carHint').innerHTML = has(c?.odo) || has(c?.lat) ? [c.auto && 'สร้างจากข้อมูลรถ แก้ตัวเลขได้', has(c.odo) && `เลขไมล์ตอนชาร์จ ${fmt(c.odo)} กม.`, has(c.lat) && `${esc(placeLabel(c))} ${mapPin(c)}`].filter(Boolean).join(' · ') : !c && S.samples.length ? 'เลขไมล์กับ % แบตจะเติมจากรถให้เองหลังบันทึก' : '';
     if (c) for (const k of ['provider', 'station', 'note', 'cost', 'kwh', 'odo', 'socBefore', 'socAfter', 'end', 'listPrice', 'ref', 'charger', 'peak']) f.elements[k].value = c[k] ?? '';
-    $('#places').innerHTML = c ? '' : Core.frequentPlaces(S.charges, 6).map((p) =>
+    if (from) {
+      const s = stationFor(from);
+      for (const [k, v] of Object.entries({ date: Core.localStamp(from.from), end: Core.localStamp(from.to), socBefore: from.socFrom, socAfter: from.socTo, provider: s?.provider, station: s?.station })) f.elements[k].value = v ?? '';
+      setScan(`เวลา % แบต${s ? ' และสถานที่' : ''} มาจากรถแล้ว เหลือใบเสร็จหรือยอดเงินกับ kWh`);
+    }
+    $('#places').innerHTML = c || from ? '' : Core.frequentPlaces(S.charges, 6).map((p) =>
       `<button type="button" data-act="pick" data-provider="${esc(p.provider)}" data-station="${esc(p.station)}" aria-pressed="false">${esc([p.provider, p.station].filter(Boolean).join(' · '))}</button>`).join('');
     const names = [...new Set([...Core.frequentPlaces(S.charges, 99).map((p) => p.provider), ...PROVIDERS])];
     $('#providers').innerHTML = names.map((n) => `<option value="${esc(n)}">`).join('');
@@ -707,9 +750,9 @@
     const e = $('#chargeForm').elements;
     let guess = '';
     if (!r.day && !editing && !touched.has('date')) {
-      const byCar = Core.undatedCharge(S.samples, S.charges, r.kwh);
+      const byCar = carSession ? Core.localStamp(carSession.from) : Core.undatedCharge(S.samples, S.charges, r.kwh);
       r.date = byCar || shot || undefined;
-      guess = byCar ? 'ใบนี้ไม่มีวันที่ ใช้เวลาที่รถชาร์จปริมาณใกล้กัน' : shot ? 'ใบนี้ไม่มีวันที่ ใช้เวลาที่ถ่ายรูปแทน ช่วยตรวจเวลาเริ่มชาร์จ' : '';
+      guess = carSession ? 'ใบนี้ไม่มีวันที่ ใช้เวลาที่รถชาร์จ' : byCar ? 'ใบนี้ไม่มีวันที่ ใช้เวลาที่รถชาร์จปริมาณใกล้กัน' : shot ? 'ใบนี้ไม่มีวันที่ ใช้เวลาที่ถ่ายรูปแทน ช่วยตรวจเวลาเริ่มชาร์จ' : '';
     }
     if (r.day) r.date = r.day + 'T' + (r.time || e.date.value.slice(11, 16) || '12:00');
     const got = [];
@@ -721,6 +764,7 @@
       el.classList.add('filled');
       if (SCAN_LABEL[k]) got.push(SCAN_LABEL[k]);
     }
+    if (!r.end && !editing && e.end.value && e.end.value < e.date.value) e.end.value = '';
     const miss = ['cost', 'kwh'].filter((k) => !e[k].value).map((k) => SCAN_LABEL[k]);
     if (!r.day && !r.date && !touched.has('date') && !editing) miss.push('วันที่');
     setScan(got.length ? `อ่านได้: ${got.join(', ')} ตรวจเทียบกับรูปก่อนบันทึก${miss.length ? `\nไม่เจอ: ${miss.join(', ')} ช่วยใส่เอง` : ''}${guess ? '\n' + guess : ''}`
@@ -857,9 +901,26 @@
   }
 
   // ---------- เหตุการณ์ ----------
+  let placeAt = null;
+  $('#placeForm').elements.home.addEventListener('change', (ev) => { $('#rateWrap').hidden = !ev.target.checked; });
+  $('#placeForm').addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    const e = ev.target.elements, name = e.name.value.trim(), rate = e.home.checked ? Core.parseNum(e.rate.value) : null, { at, old } = placeAt;
+    const err = !name ? 'ใส่ชื่อด้วย' : e.home.checked && !(rate > 0 && rate < 30) ? 'ใส่ค่าไฟต่อหน่วยเป็นตัวเลข เช่น 4.5' : '';
+    $('#placeError').textContent = err;
+    if (err) return;
+    try {
+      const { rate: _, ...keep } = old || {};
+      await DB.write([['places', 'put', { ...at, ...keep, id: old?.id || newId(), name, ...(rate ? { rate } : {}), updatedAt: Date.now() }]]);
+      const n = S.charges.length;
+      $('#placeDlg').close(); await reload(); queueSync();
+      toast(S.charges.length > n ? `บันทึกแล้ว เพิ่มการชาร์จที่บ้าน ${S.charges.length - n} ครั้ง` : 'บันทึกแล้ว');
+    } catch (x) { fail(x); }
+  });
   const find = (arr, el) => arr.find((x) => x.id === el.dataset.id);
   const acts = {
     new: () => { queue = []; batch = false; skipped = 0; openCharge(); },
+    newFrom: (el) => { queue = []; batch = false; skipped = 0; openCharge(null, waiting().find((m) => m.from === +el.dataset.from)); },
     edit: (el) => { queue = []; batch = false; skipped = 0; openCharge(find(S.charges, el)); },
     close: (el) => { if (queue.length && el.closest('#chargeDlg') && !confirm(`ยังเหลืออีก ${queue.length} ใบที่ยังไม่ได้ดู ปิดเลยไหม`)) return; el.closest('dialog').close(); },
     pick: (el) => { const e = $('#chargeForm').elements; e.provider.value = el.dataset.provider; e.station.value = el.dataset.station; for (const k of ['provider', 'station']) { touched.add(k); e[k].classList.remove('filled'); } hints(); e.cost.focus(); },
@@ -900,13 +961,21 @@
     },
     morePlaces: () => { S.more += 30; render(); },
     moreDays: () => { S.days += 14; render(); },
-    namePlace: async (el) => {
-      const at = { lat: +el.dataset.lat, lng: +el.dataset.lng }, old = Core.nearestPlace(S.places, at);
-      const name = prompt(old ? 'เปลี่ยนชื่อที่นี่ (ลบข้อความเพื่อเอาชื่อออก)' : 'ตั้งชื่อที่นี่ เช่น บ้าน ที่ทำงาน', old?.name || '')?.trim();
-      if (name === undefined || (!old && !name)) return;
-      await DB.write(name ? [['places', 'put', { ...at, ...old, id: old?.id || newId(), name, updatedAt: Date.now() }]]
-        : [['places', 'delete', old.id], ['tombs', 'put', { id: 'places:' + old.id, at: Date.now() }]]);
-      await reload(); queueSync();
+    namePlace: (el) => {
+      const at = { lat: +el.dataset.lat, lng: +el.dataset.lng }, old = Core.nearestPlace(S.places, at), e = $('#placeForm').elements;
+      placeAt = { at, old };
+      e.name.value = old?.name || (el.dataset.home ? 'บ้าน' : '');
+      e.home.checked = old?.rate > 0 || !!el.dataset.home;
+      e.rate.value = old?.rate ?? '';
+      $('#rateWrap').hidden = !e.home.checked;
+      $('#placeError').textContent = '';
+      $('#deletePlace').hidden = !old;
+      $('#placeDlg').showModal();
+    },
+    deletePlace: async () => {
+      const { old } = placeAt;
+      await DB.write([['places', 'delete', old.id], ['tombs', 'put', { id: 'places:' + old.id, at: Date.now() }]]);
+      $('#placeDlg').close(); await reload(); queueSync();
     },
     syncNow: () => syncNow(),
     syncOff: async () => { if (!confirm('เลิกเชื่อมกับ GitHub? ข้อมูลในเครื่องและใน repo ยังอยู่ แต่จะไม่สำรองอัตโนมัติ')) return; await Sync.disconnect(); S.syncError = ''; await reload(); },

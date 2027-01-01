@@ -420,3 +420,56 @@ test('ค่าชาร์จรวมหารเลขไมล์: ไม่
   assert.equal(C.lifetimeCost([...list, ch('2027-01-03', { kwh: 20 })], 2000), null);
   assert.equal(C.lifetimeCost(list, null), null);
 });
+
+const ramp = (from, n, stepMin, soc, step, extra = {}) => Array.from({ length: n }, (_, i) => {
+  const t = new Date(from).getTime() + i * stepMin * 6e4;
+  return { t, read: t, odo: 100, soc: soc + i * step, lat: 14, lng: 100, charging: 1, plug: 1, ...extra };
+});
+const off = (from, soc, extra = {}) => ({ t: new Date(from).getTime(), read: new Date(from).getTime(), odo: 100, soc, lat: 14, lng: 100, charging: 0, plug: 0, ...extra });
+
+test('ชาร์จบ้าน: สร้างเองครั้งเดียวเมื่อถอดสาย ลบแล้วไม่กลับมา', () => {
+  const home = [{ id: 'h', name: 'บ้าน', lat: 14, lng: 100, rate: 4 }];
+  const s = [off('2027-01-01T20:00', 40), ...ramp('2027-01-01T20:10', 41, 10, 40, 1)];
+  assert.deepEqual(C.homeCharges(s, [], home), []); // ยังเสียบอยู่
+  s.push(off('2027-01-02T07:00', 80));
+  const [c, ...rest] = C.homeCharges(s, [], home);
+  assert.equal(rest.length, 0);
+  assert.deepEqual([c.provider, c.auto, c.socBefore, c.socAfter, c.kwh, c.cost, c.odo], ['ชาร์จที่บ้าน', true, 40, 80, 25.91, 103.64, 100]);
+  assert.deepEqual(C.homeCharges(s, [c], home), []);
+  assert.deepEqual(C.homeCharges(s, [{ ...c, auto: undefined, cost: 90 }], home), []);
+  assert.deepEqual(C.homeCharges(s, [], home, [{ id: 'charges:' + c.id, at: 1 }]), []);
+  assert.deepEqual(C.homeCharges(s, [], [{ ...home[0], rate: undefined }]), []);
+  assert.equal(C.parseBackup(JSON.stringify({ app: 'ora5-charge-log', charges: [c], receipts: [] })).charges[0].auto, true);
+  assert.equal(C.batteryShare([c], 58.3), null);
+  assert.equal(C.missingCharges(s, [c]).length, 0);
+});
+
+test('แยก AC กับ DC และไม่เดาที่ชาร์จเมื่อรถขยับไปแล้ว', () => {
+  const dc = [off('2027-01-01T09:00', 30), ...ramp('2027-01-01T09:05', 6, 5, 32, 8), off('2027-01-01T09:40', 72)];
+  assert.equal(C.missingCharges(dc, [])[0].kind, 'DC');
+  const ac = [off('2027-01-01T09:00', 30), ...ramp('2027-01-01T09:05', 20, 10, 31, 1), off('2027-01-01T13:00', 50)];
+  assert.equal(C.missingCharges(ac, [])[0].kind, 'AC');
+  const gap = C.missingCharges([off('2027-01-01T09:00', 30), off('2027-01-01T13:00', 80, { odo: 130, lat: 14.2 })], [])[0];
+  assert.deepEqual([gap.lat, gap.kind], [null, '']);
+});
+
+test('ชื่อที่ชาร์จจากแผนที่ในเครื่อง', () => {
+  const map = [['e', '', 'Elexa', 14, 100], ['f', 'ปั๊ม PT', '', 14.0003, 100], ['s', 'ห้างไกล', '', 14.01, 100]];
+  assert.deepEqual(C.stationAt(map, { lat: 14, lng: 100 }), { name: 'ปั๊ม PT', provider: 'Elexa' });
+  assert.equal(C.stationAt(map, { lat: 14, lng: 100 }, 'Spark EV').provider, '');
+  assert.equal(C.stationAt(map, { lat: 15, lng: 100 }), null);
+});
+
+test('แบตตอนรับรถ: คิดไฟที่ใช้ไปโดยไม่มีใบเสร็จ', () => {
+  const list = [ch('2027-01-01', { kwh: 280, cost: 1960 })], r = C.lifetimeCost(list, 2000, { socStart: 95, socNow: 62 });
+  assert.equal(r.cashPerKm, 0.98);
+  assert.ok(Math.abs(r.perKm - (1960 + 33 * 58.3 / 0.92 / 100 * 7) / 2000) < 1e-9);
+});
+
+test('ใบเสร็จหนึ่งใบกลบการชาร์จได้ครั้งเดียว', () => {
+  const s = [off('2027-01-01T09:00', 30), ...ramp('2027-01-01T09:05', 6, 5, 32, 8), off('2027-01-01T09:40', 72), off('2027-01-01T13:00', 30, { odo: 200 }), ...ramp('2027-01-01T13:05', 6, 5, 32, 8, { odo: 200 }), off('2027-01-01T13:40', 72, { odo: 200 })];
+  const c = { ...ch('2027-01-01', { kwh: 26.6, cost: 190 }), date: '2027-01-01T09:04' };
+  const left = C.missingCharges(s, [c]);
+  assert.deepEqual(left.map((x) => x.odo), [200]);
+  assert.equal(C.missingCharges(s, [c, { ...c, id: 'z', date: '2027-01-01T18:00' }]).length, 0);
+});

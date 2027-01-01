@@ -102,6 +102,20 @@
   <datalist id="visitNames"></datalist><datalist id="tripNames"></datalist>
 </dialog>
 
+<dialog id="placeDlg" aria-labelledby="placeTitle">
+  <form id="placeForm" novalidate>
+    <header><h2 id="placeTitle">ชื่อสถานที่</h2><button type="button" class="link" data-act="close">ยกเลิก</button></header>
+    <div class="body">
+      <label>ชื่อ<input name="name" autocomplete="off" placeholder="เช่น บ้าน ที่ทำงาน"></label>
+      <label class="check"><input name="home" type="checkbox"><span>ชาร์จ AC ที่นี่ จ่ายตามบิลค่าไฟ</span></label>
+      <div id="rateWrap" class="stack" hidden><label>ค่าไฟต่อหน่วย (บาท/kWh)<input name="rate" inputmode="decimal" autocomplete="off" placeholder="เช่น 4.5"></label>
+        <p class="hint">ดูจากบิล: ยอดรวมหารจำนวนหน่วย ถ้าใช้มิเตอร์ TOU ใส่ราคาช่วงที่ชาร์จ หลังจากนี้แอปจะบันทึกการชาร์จที่นี่ให้เองเมื่อถอดสาย การเปลี่ยนราคามีผลกับครั้งใหม่เท่านั้น</p></div>
+      <p class="error" id="placeError" role="alert"></p>
+    </div>
+    <footer><button type="button" class="link danger" id="deletePlace" data-act="deletePlace">เอาชื่อออก</button><button class="primary">บันทึก</button></footer>
+  </form>
+</dialog>
+
 <div id="toast" role="status"></div>
 <div id="tip" aria-hidden="true"></div>
 <script src="core.js"></script>

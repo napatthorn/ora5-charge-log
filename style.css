@@ -112,6 +112,10 @@ dialog footer .primary{margin-left:auto;min-width:130px}
 dialog .body{padding:16px 18px;overflow-y:auto;display:grid;grid-auto-rows:max-content;gap:13px}
 dialog label:not(.btn){display:grid;gap:4px;font-size:.9rem;color:var(--ink2);min-width:0}
 dialog textarea{resize:vertical}
+dialog label.check{display:flex;align-items:center;gap:10px;min-height:44px;color:var(--ink);font-size:1rem}
+dialog label.check input{width:22px;min-height:22px;flex:none;accent-color:var(--accent)}
+.wait{padding:10px 0}
+#rateWrap[hidden]{display:none}
 dialog input:not(.sr),dialog select,dialog textarea,.search{width:100%;min-width:0;min-height:46px;padding:8px 12px;border:1px solid var(--base);border-radius:10px;background:var(--bg);color:var(--ink);font-size:1rem}
 .two{display:grid;grid-template-columns:1fr 1fr;gap:12px}
 .hint{font-size:.88rem;color:var(--ink2);margin-top:-7px}

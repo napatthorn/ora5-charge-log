@@ -207,7 +207,7 @@
       id: c.id, date: c.date, end: isStamp(c.end) ? c.end : '', provider: strOr(c.provider), station: strOr(c.station), note: strOr(c.note),
       kwh: numOr(c.kwh), cost: numOr(c.cost), listPrice: numOr(c.listPrice), odo: numOr(c.odo), socBefore: numOr(c.socBefore), socAfter: numOr(c.socAfter),
       ref: strOr(c.ref), charger: strOr(c.charger), peak: c.peak === 'on' || c.peak === 'off' ? c.peak : '',
-      hasReceipt: !!receiptFile, receiptFile, lat: coord(c.lat, 90), lng: coord(c.lng, 180), rescanned: c.rescanned === true, updatedAt: numOr(c.updatedAt) ?? 0,
+      hasReceipt: !!receiptFile, receiptFile, lat: coord(c.lat, 90), lng: coord(c.lng, 180), rescanned: c.rescanned === true, ...(c.auto === true ? { auto: true } : {}), updatedAt: numOr(c.updatedAt) ?? 0,
     };
   }
   function cleanVisit(v) {
@@ -226,7 +226,7 @@
   }
   function cleanPlace(p) {
     const lat = coord(p?.lat, 90), lng = coord(p?.lng, 180);
-    return p && okId(p.id) && strOr(p.name) && lat !== null && lng !== null ? { id: p.id, name: p.name, lat, lng, updatedAt: numOr(p.updatedAt) ?? 0 } : null;
+    return p && okId(p.id) && strOr(p.name) && lat !== null && lng !== null ? { id: p.id, name: p.name, lat, lng, ...(numOr(p.rate) > 0 ? { rate: p.rate } : {}), updatedAt: numOr(p.updatedAt) ?? 0 } : null;
   }
   const CLEAN = { charges: cleanCharge, visits: cleanVisit, odos: cleanOdo, places: cleanPlace };
   const cleanAll = (kind, list) => (Array.isArray(list) ? list : []).map(CLEAN[kind]).filter(Boolean);
@@ -323,7 +323,7 @@
   }
 
   // ไฟล์ car/*.jsonl จากตัวเชื่อมรถ บรรทัดละหนึ่งครั้งที่อ่าน บรรทัดเสียข้ามไป
-  const CAR_KEYS = ['odo', 'soc', 'range', 'charging', 'plug', 'tireFL', 'tireFR', 'tireRL', 'tireRR', 'tempFL', 'tempFR', 'tempRL', 'tempRR', 'lock', 'ac', 'trunk', 'doorFL', 'doorFR', 'doorRL', 'doorRR', 'winFL', 'winFR', 'winRL', 'winRR'];
+  const CAR_KEYS = ['odo', 'soc', 'range', 'charging', 'plug', 'chargeMin', 'tireFL', 'tireFR', 'tireRL', 'tireRR', 'tempFL', 'tempFR', 'tempRL', 'tempRR', 'lock', 'ac', 'trunk', 'doorFL', 'doorFR', 'doorRL', 'doorRR', 'winFL', 'winFR', 'winRL', 'winRR'];
   function parseCar(text) {
     const out = [];
     for (const line of text.split('\n')) {
@@ -366,7 +366,7 @@
       if (x.soc < p.soc) continue;
       if (x.soc === p.soc) { if (going) last.end = x; continue; }
       if (going) Object.assign(last, { to: x.t, socTo: x.soc, end: x }), last.members.add(x);
-      else out.push({ from: Math.min(seenAt(p), x.t), to: x.t, socFrom: p.soc, socTo: x.soc, lat: x.lat, lng: x.lng, end: x, members: new Set([x]) });
+      else out.push({ from: Math.min(seenAt(p), x.t), to: x.t, socFrom: p.soc, socTo: x.soc, lat: x.lat, lng: x.lng, odo: x.odo, prev: p, end: x, members: new Set([x]) });
     }
     return out.filter((r) => r.socTo - r.socFrom >= minGain);
   }
@@ -378,10 +378,52 @@
   // ชาร์จที่ยังไม่มีใบเสร็จ ใบที่ใส่เวลาคลาดแต่วันเดียวกันและปริมาณตรงกัน ถือว่าเป็นใบเดียวกัน
   function missingCharges(samples, charges, { minGain = 5, nearMs = 36e5 } = {}) {
     const per = paidPerPercent(charges).kwh;
-    return carRises(samples, minGain).filter((j) => !charges.some((c) => {
-      const t = timeOf(c.date), slack = has(c.kwh) && Math.abs(c.kwh / per - (j.socTo - j.socFrom)) <= 6 ? 432e5 : nearMs;
-      return t >= j.from - slack && t <= j.to + slack;
-    })).map(({ end, members, ...j }) => j);
+    const rises = carRises(samples, minGain), used = new Set(), paired = new Set();
+    // ใบหนึ่งใช้ได้ครั้งเดียว: จับคู่ที่เวลาตรงก่อน แล้วค่อยใช้ใบที่เหลือซึ่งปริมาณตรงแต่เวลาคลาด
+    const pair = (fits) => {
+      for (const j of rises) {
+        if (paired.has(j)) continue;
+        const gap = (c) => Math.max(j.from - timeOf(c.date), timeOf(c.date) - j.to, 0);
+        const c = charges.filter((x) => !used.has(x) && fits(x, j, gap(x))).sort((x, y) => gap(x) - gap(y))[0];
+        if (c) { used.add(c); paired.add(j); }
+      }
+    };
+    pair((c, j, gap) => gap === 0);
+    pair((c, j, gap) => gap <= nearMs);
+    pair((c, j, gap) => gap <= 432e5 && has(c.kwh) && Math.abs(c.kwh / per - (j.socTo - j.socFrom)) <= 6);
+    return rises.filter((j) => !paired.has(j)).map(({ end, members, prev, ...j }) => {
+      const up = [...members], a = up[0], b = up[up.length - 1], hours = (b.t - a.t) / 36e5, gain = b.soc - a.soc;
+      // รถขยับก่อนที่จะเห็นแบตเพิ่ม: จุดที่เห็นอาจไม่ใช่ที่ชาร์จ จึงไม่บอกตำแหน่ง
+      const moved = (has(a.odo) && has(prev.odo) && a.odo - prev.odo >= 1) || (has(a.lat) && has(prev.lat) && metersBetween(prev, a) > 250);
+      if (moved && a.charging !== 1 && a.plug !== 1) j.lat = j.lng = j.odo = null;
+      // กำลังไฟวัดเฉพาะช่วงที่เห็นแบตขึ้นต่อเนื่อง เห็นครั้งเดียวบอกไม่ได้ว่าช้าหรือเร็ว
+      const kw = gain >= 3 && hours > 0 ? ((gain / 100) * 58.3) / hours : null;
+      const done = samples.some((s) => s.t >= b.t && (s.plug === 0 || (has(s.odo) && has(b.odo) && s.odo - b.odo >= 1) || seenAt(s) - b.t > 216e5));
+      return { ...j, kw, kind: kw === null ? '' : kw <= AC_MAX ? 'AC' : 'DC', done };
+    });
+  }
+  const AC_MAX = 13; // kW ชาร์จ AC ในรถไม่เกินราว 11 ส่วนตู้ DC เฉลี่ยสูงกว่านี้
+  const chargeKind = (c) => (c.auto ? 'AC' : avgKw(c) === null ? '' : avgKw(c) <= AC_MAX ? 'AC' : 'DC');
+  // ชาร์จบ้านไม่มีใบเสร็จ: สร้างรายการเองเมื่อรถชาร์จเสร็จที่สถานที่ที่ตั้งค่าไฟไว้ (place.rate)
+  // id กับ updatedAt มาจากข้อมูลรถ ทุกเครื่องจึงได้รายการเดียวกัน และการลบหรือแก้ของผู้ใช้ใหม่กว่าเสมอ
+  function homeCharges(samples, charges, places, tombs = [], { pack = 58.3, share = 0.9 } = {}) {
+    const homes = places.filter((p) => p.rate > 0), r2 = (n) => Math.round(n * 100) / 100;
+    if (!homes.length) return [];
+    const gone = new Set(tombs.map((t) => t.id));
+    return missingCharges(samples, charges.filter((c) => !c.auto), { minGain: 3 }).flatMap((j) => {
+      const home = j.done && j.kind !== 'DC' && has(j.lat) && nearestPlace(homes, j), id = 'car-' + j.from, old = charges.find((c) => c.id === id);
+      if (!home || gone.has('charges:' + id) || (old && (!old.auto || old.socAfter === j.socTo))) return [];
+      const kwh = r2(((j.socTo - j.socFrom) / 100) * (pack / share));
+      return [cleanCharge({ id, auto: true, date: localStamp(j.from), end: localStamp(j.to), provider: HOME, kwh, cost: r2(kwh * home.rate), odo: j.odo, socBefore: j.socFrom, socAfter: j.socTo, lat: j.lat, lng: j.lng, updatedAt: j.to })];
+    });
+  }
+  const HOME = 'ชาร์จที่บ้าน';
+  // ชื่อที่ชาร์จจากแผนที่ในเครื่อง [ชนิด e=ตู้ชาร์จ f=ปั๊ม s=ห้างร้าน, ชื่อ, ค่าย, lat, lng] ตู้ชาร์จมาก่อน
+  function stationAt(stations, at, provider = '') {
+    const same = (a, b) => a.slice(0, 3).toLowerCase() === b.slice(0, 3).toLowerCase();
+    const near = (kind, max) => nearestPlace(stations.filter((s) => s[0] === kind && !(provider && s[2] && !same(provider, s[2]))).map(([, name, prov, lat, lng]) => ({ name, provider: prov, lat, lng })), at, max);
+    const ev = near('e', 120), spot = [near('f', 120), near('s', 150)].filter(Boolean).sort((a, b) => metersBetween(a, at) - metersBetween(b, at))[0];
+    return ev || spot ? { name: ev?.name || spot?.name || '', provider: ev?.provider || '' } : null;
   }
   // ใบเสร็จที่ไม่มีวันที่: หาครั้งที่รถชาร์จปริมาณใกล้กันและยังไม่มีใบ คืนเวลาเริ่มเมื่อมีครั้งเดียวที่เข้าข่าย
   function undatedCharge(samples, charges, kwh) {
@@ -394,7 +436,9 @@
     const start = timeOf(c.date), end = c.end ? timeOf(c.end) : null, M = 6e4;
     const i = timeline.findIndex((x) => x.type === 'stay' && start >= x.from - 10 * M && start <= x.to), x = timeline[i];
     if (!x || !has(x.odo)) return null;
-    const open = i === timeline.length - 1, next = Math.min(Infinity, ...charges.filter((o) => o.id !== c.id).map((o) => timeOf(o.date)).filter((t) => t > start));
+    const open = i === timeline.length - 1, live = samples[samples.length - 1];
+    if (open && live.charging === 1) return null; // ชาร์จ AC อาจนานทั้งคืน
+    const next = Math.min(Infinity, ...charges.filter((o) => o.id !== c.id).map((o) => timeOf(o.date)).filter((t) => t > start));
     if (open && x.to < (end ?? start + 120 * M) + 20 * M) return null; // ยังชาร์จอยู่ รอให้จบก่อน
     const inside = samples.filter((s) => has(s.soc) && s.t >= x.from && seenAt(s) <= x.to).sort((a, b) => a.t - b.t || a.read - b.read);
     const before = inside.filter((s) => s.t <= start + 3 * M).pop();
@@ -408,10 +452,12 @@
   }
   // ค่าชาร์จทั้งหมดหารเลขไมล์รวม ใช้ได้เมื่อบันทึกครบตั้งแต่ออกรถ
   // ถ้า kWh ต่อ 100 กม. ต่ำหรือสูงเกินรถไฟฟ้าทั่วไป แปลว่าใบเสร็จไม่ครบหรือรถวิ่งมาก่อนเริ่มจด จึงไม่ตอบ
-  function lifetimeCost(charges, odo) {
+  // จ่ายไฟส่วนที่แบตติดมาตอนรับรถไม่มีใบเสร็จ ถ้ารู้ % ตอนรับรถและตอนนี้ จะคิดไฟส่วนต่างด้วยราคาเฉลี่ย
+  function lifetimeCost(charges, odo, { socStart = null, socNow = null, pack = 58.3 } = {}) {
     if (!(odo >= 500) || !charges.length || charges.some(isPending)) return null;
-    const s = summarize(charges), kwh100 = (s.kwh / odo) * 100;
-    return kwh100 < 10 || kwh100 > 26 ? null : { km: odo, cost: s.cost, kwh: s.kwh, count: s.count, perKm: s.cost / odo, paidPer100: kwh100 };
+    const s = summarize(charges), drop = has(socStart) && has(socNow) ? socStart - socNow : 0;
+    const free = drop * paidPerPercent(charges, pack).kwh, extra = free * (s.perKwh ?? 0), kwh100 = ((s.kwh + free) / odo) * 100;
+    return kwh100 < 10 || kwh100 > 26 ? null : { km: odo, cost: s.cost, kwh: s.kwh, count: s.count, drop, free, extra, cashPerKm: s.cost / odo, perKm: (s.cost + extra) / odo, paidPer100: kwh100 };
   }
   // ค่าไฟต่อกิโลเมตรจากแบตที่ใช้จริง: %ที่ใช้ x kWh ที่จ่ายต่อ 1% x ราคาต่อ kWh หารด้วยระยะ
   // นับทุก % ที่ลดลงรวมตอนจอด ช่วงที่ตัวเชื่อมปิดจะใช้เมื่อสมเหตุผลเท่านั้น ไม่งั้นตัดทั้งระยะและไฟออก
@@ -513,7 +559,7 @@
   function speedRank(charges) {
     const g = new Map();
     for (const c of charges) {
-      if (avgKw(c) === null) continue;
+      if (c.auto || avgKw(c) === null) continue;
       const name = c.station || c.provider;
       if (!name) continue;
       const k = JSON.stringify([c.provider, c.station]);
@@ -525,7 +571,7 @@
   }
   // ไฟที่ซื้อเข้าแบตกี่ส่วน ใช้เฉพาะครั้งที่แบตเพิ่มพอให้ % ที่ปัดเศษไม่ทำให้เพี้ยน
   function batteryShare(charges, packKwh) {
-    const ok = charges.filter((c) => c.kwh > 0 && has(c.socBefore) && has(c.socAfter) && c.socAfter - c.socBefore >= 20);
+    const ok = charges.filter((c) => !c.auto && c.kwh > 0 && has(c.socBefore) && has(c.socAfter) && c.socAfter - c.socBefore >= 20);
     if (!ok.length) return null;
     const share = ok.reduce((a, c) => a + ((c.socAfter - c.socBefore) / 100) * packKwh, 0) / ok.reduce((a, c) => a + c.kwh, 0);
     return { share, count: ok.length, plausible: share >= 0.6 && share <= 1.05 };
@@ -808,5 +854,5 @@
     return out;
   }
 
-  return { has, monthOf, byDate, isPending, parseNum, shiftMonth, shiftDay, summarize, distanceStats, monthlySeries, rankBy, frequentPlaces, currentOdo, odoConflict, toCSV, parseBackup, parseSync, syncText, mergeSync, findDuplicate, metersBetween, carTimeline, parseCar, localStamp, carDays, carRises, missingCharges, carFacts, undatedCharge, paidPerPercent, lifetimeCost, carCost, carPlaces, carRoutes, viaPoints, nearestTambon, nearestPlace, minutesOf, avgKw, savedOf, speedRank, batteryShare, estimatePerKm, cheapestSwitch, timeBands, records, KINDS, lastDay, nightsOf, visitOrder, trips, landmarks, visitsCSV, parseReceipt, niceTicks };
+  return { has, monthOf, byDate, isPending, parseNum, shiftMonth, shiftDay, summarize, distanceStats, monthlySeries, rankBy, frequentPlaces, currentOdo, odoConflict, toCSV, parseBackup, parseSync, syncText, mergeSync, findDuplicate, metersBetween, carTimeline, parseCar, localStamp, carDays, carRises, missingCharges, carFacts, undatedCharge, paidPerPercent, chargeKind, homeCharges, stationAt, HOME, lifetimeCost, carCost, carPlaces, carRoutes, viaPoints, nearestTambon, nearestPlace, minutesOf, avgKw, savedOf, speedRank, batteryShare, estimatePerKm, cheapestSwitch, timeBands, records, KINDS, lastDay, nightsOf, visitOrder, trips, landmarks, visitsCSV, parseReceipt, niceTicks };
 });
