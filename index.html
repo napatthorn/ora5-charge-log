@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>สมุดชาร์จ ORA 5</title>
+<meta name="description" content="บันทึกการชาร์จรถไฟฟ้าทุกค่ายไว้ที่เดียว">
+<meta name="theme-color" content="#f4f7f6" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0e1211" media="(prefers-color-scheme: dark)">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="สมุดชาร์จ">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main id="view" tabindex="-1"></main>
+
+<nav class="nav" aria-label="เมนูหลัก">
+  <button data-tab="home">ภาพรวม</button>
+  <button data-tab="list">ประวัติชาร์จ</button>
+  <button class="add" data-act="new">บันทึกชาร์จ</button>
+  <button data-tab="travel">เดินทาง</button>
+  <button data-tab="care">ดูแลรถ</button>
+</nav>
+
+<dialog id="chargeDlg" aria-labelledby="chargeTitle">
+  <form id="chargeForm" novalidate>
+    <header><h2 id="chargeTitle">บันทึกการชาร์จ</h2><button type="button" class="link" data-act="close">ยกเลิก</button></header>
+    <div class="body">
+      <div id="places" class="chips" role="group" aria-label="ที่ชาร์จบ่อย"></div>
+      <div class="two">
+        <label>ค่าย<input name="provider" list="providers" autocomplete="off" placeholder="เช่น EA Anywhere"></label>
+        <label>สถานี<input name="station" list="stations" autocomplete="off" placeholder="ไม่ใส่ก็ได้"></label>
+      </div>
+      <div class="two">
+        <label>ค่าใช้จ่าย (บาท)<input name="cost" inputmode="decimal" autocomplete="off"></label>
+        <label>พลังงาน (kWh)<input name="kwh" inputmode="decimal" autocomplete="off"></label>
+      </div>
+      <p class="hint" id="rateHint" aria-live="polite"></p>
+      <label>เลขไมล์ (กม.)<input name="odo" inputmode="numeric" autocomplete="off"></label>
+      <p class="hint" id="odoHint" aria-live="polite"></p>
+      <div class="two">
+        <label>แบตก่อนชาร์จ (%)<input name="socBefore" inputmode="numeric" autocomplete="off"></label>
+        <label>แบตหลังชาร์จ (%)<input name="socAfter" inputmode="numeric" autocomplete="off"></label>
+      </div>
+      <label>วันและเวลา<input name="date" type="datetime-local" required></label>
+      <label>หมายเหตุ<input name="note" autocomplete="off"></label>
+      <div class="receipt">
+        <label class="btn">แนบรูปใบเสร็จ<input id="receiptInput" type="file" accept="image/*" class="sr"></label>
+        <button type="button" class="link danger" id="receiptRemove" data-act="removeReceipt" hidden>เอารูปออก</button>
+        <img id="receiptImg" alt="ใบเสร็จที่แนบ" hidden>
+      </div>
+      <p class="error" id="chargeError" role="alert"></p>
+    </div>
+    <footer><button type="button" class="link danger" id="deleteCharge" data-act="deleteCharge">ลบรายการนี้</button><button class="primary">บันทึก</button></footer>
+  </form>
+  <datalist id="providers"></datalist><datalist id="stations"></datalist>
+</dialog>
+
+<dialog id="maintDlg" aria-labelledby="maintTitle">
+  <form id="maintForm" novalidate>
+    <header><h2 id="maintTitle">รายการดูแลรถ</h2><button type="button" class="link" data-act="close">ยกเลิก</button></header>
+    <div class="body">
+      <label>เรื่องที่ต้องทำ<input name="name" autocomplete="off"></label>
+      <div class="two">
+        <label>ทุกกี่กิโลเมตร<input name="everyKm" inputmode="numeric" autocomplete="off"></label>
+        <label>ทุกกี่เดือน<input name="everyMonths" inputmode="numeric" autocomplete="off"></label>
+      </div>
+      <div class="two">
+        <label>ทำล่าสุดที่เลขไมล์<input name="lastKm" inputmode="numeric" autocomplete="off"></label>
+        <label>ทำล่าสุดวันที่<input name="lastDate" type="date"></label>
+      </div>
+      <p class="error" id="maintError" role="alert"></p>
+    </div>
+    <footer><button type="button" class="link danger" id="deleteMaint" data-act="deleteMaint">ลบรายการนี้</button><button class="primary">บันทึก</button></footer>
+  </form>
+</dialog>
+
+<dialog id="visitDlg" aria-labelledby="visitTitle">
+  <form id="visitForm" novalidate>
+    <header><h2 id="visitTitle">บันทึกสถานที่</h2><button type="button" class="link" data-act="close">ยกเลิก</button></header>
+    <div class="body">
+      <label>ชื่อสถานที่<input name="name" list="visitNames" autocomplete="off"></label>
+      <div class="two">
+        <label>ประเภท<select name="kind"></select></label>
+        <label>ชื่อทริป<input name="trip" list="tripNames" autocomplete="off" placeholder="เช่น เขาใหญ่ปีใหม่"></label>
+      </div>
+      <div class="two">
+        <label><span id="visitDateLabel">วันที่ไป</span><input name="date" type="date"></label>
+        <label id="endDateWrap">วันเช็กเอาต์<input name="endDate" type="date"></label>
+      </div>
+      <div class="receipt"><button type="button" class="btn" data-act="locate">ใช้ตำแหน่งตอนนี้</button>
+        <span id="locText" class="muted" role="status"></span><button type="button" class="link danger" id="locClear" data-act="clearLoc">เอาออก</button></div>
+      <label>บันทึกความทรงจำ<textarea name="note" rows="4" placeholder="ไปกับใคร อะไรดี ที่จอดหรือที่ชาร์จเป็นอย่างไร"></textarea></label>
+      <div class="two">
+        <label>ค่าใช้จ่าย (บาท)<input name="cost" inputmode="decimal" autocomplete="off"></label>
+        <label>เลขไมล์ (กม.)<input name="odo" inputmode="numeric" autocomplete="off"></label>
+      </div>
+      <div class="receipt"><label class="btn">เพิ่มรูป<input id="photoInput" type="file" accept="image/*" multiple class="sr"></label><span class="muted">สูงสุด 6 รูป</span></div>
+      <div id="photos" class="photos"></div>
+      <p class="error" id="visitError" role="alert"></p>
+    </div>
+    <footer><button type="button" class="link danger" id="deleteVisit" data-act="deleteVisit">ลบบันทึกนี้</button><button class="primary">บันทึก</button></footer>
+  </form>
+  <datalist id="visitNames"></datalist><datalist id="tripNames"></datalist>
+</dialog>
+
+<div id="toast" role="status"></div>
+<div id="tip" aria-hidden="true"></div>
+<script src="core.js"></script>
+<script src="db.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
