@@ -346,6 +346,46 @@
     return { share, count: ok.length, plausible: share >= 0.6 && share <= 1.05 };
   }
 
+  // ---------- รายงาน ----------
+  // ค่าประมาณก่อนมีเลขไมล์สองจุด: ไฟที่รถใช้ต่อ 100 กม. หารส่วนที่เข้าแบตจริง คูณราคาที่จ่ายจริง
+  function estimatePerKm(charges, { carKwh100 = 15.35, share = 0.92 } = {}) {
+    const rate = summarize(charges).perKwh;
+    return rate === null ? null : { perKm: (carKwh100 / share / 100) * rate, kwhPer100: carKwh100 / share, rate };
+  }
+  // ถ้าทุกครั้งจ่ายเท่าค่ายที่ถูกสุด (ต้องเคยใช้อย่างน้อย minCount ครั้ง) จะประหยัดได้เท่าไร
+  function cheapestSwitch(charges, minCount = 2) {
+    const ranks = rankBy(charges, 'provider'), best = ranks.find((r) => r.count - r.pending >= minCount);
+    if (!best || ranks.length < 2) return null;
+    const save = charges.filter((c) => !isPending(c) && c.kwh > 0 && c.provider !== best.name)
+      .reduce((a, c) => a + Math.max(0, c.cost - c.kwh * best.perKwh), 0);
+    return save >= 1 ? { name: best.name, perKwh: best.perKwh, save } : null;
+  }
+  const BANDS = [['เช้า', 5, 11], ['กลางวัน', 11, 16], ['เย็น', 16, 21], ['กลางคืน', 21, 29]];
+  function timeBands(charges) {
+    return BANDS.map(([name, from, to]) => {
+      const list = charges.filter((c) => { const h = +c.date.slice(11, 13); return (h < 5 ? h + 24 : h) >= from && (h < 5 ? h + 24 : h) < to; });
+      return { name, from, to: to % 24, ...summarize(list) };
+    });
+  }
+  function records(charges) {
+    const full = charges.filter((c) => !isPending(c) && c.kwh > 0);
+    const top = (list, f) => list.reduce((a, c) => (!a || f(c) > f(a) ? c : a), null);
+    return {
+      biggest: top(charges.filter((c) => c.kwh > 0), (c) => c.kwh),
+      cheapest: top(full, (c) => -c.cost / c.kwh), priciest: top(full, (c) => c.cost / c.kwh),
+      fastest: top(charges.filter((c) => avgKw(c) !== null), avgKw),
+    };
+  }
+  // ราคาแก๊สโซฮอล์ 95 จากคำตอบของ API คืน null ถ้ารูปแบบเปลี่ยนหรือเลขผิดปกติ
+  function parseOil(d) {
+    const st = d?.response?.stations || {};
+    for (const k of ['ptt', 'shell', ...Object.keys(st)]) {
+      const p = parseNum(st[k]?.gasohol_95?.price);
+      if (p > 10 && p < 150) return { price: p, date: String(d.response.date || '').slice(0, 40) };
+    }
+    return null;
+  }
+
   // ---------- อ่านใบเสร็จ ----------
   const PROVIDER_PATTERNS = [
     [/\bMEA\b|การไฟฟ้านครหลวง/i, 'MEA EV'], [/\bPEA\b|volta\b|การไฟฟ้าส่วนภูมิภาค/i, 'PEA VOLTA'],
@@ -566,5 +606,5 @@
     return out;
   }
 
-  return { has, monthOf, byDate, isPending, parseNum, shiftMonth, shiftDay, summarize, distanceStats, monthlySeries, rankBy, frequentPlaces, currentOdo, odoConflict, toCSV, parseBackup, parseSync, syncText, mergeSync, findDuplicate, metersBetween, carTimeline, minutesOf, avgKw, savedOf, speedRank, batteryShare, KINDS, lastDay, nightsOf, visitOrder, trips, landmarks, visitsCSV, parseReceipt, niceTicks };
+  return { has, monthOf, byDate, isPending, parseNum, shiftMonth, shiftDay, summarize, distanceStats, monthlySeries, rankBy, frequentPlaces, currentOdo, odoConflict, toCSV, parseBackup, parseSync, syncText, mergeSync, findDuplicate, metersBetween, carTimeline, minutesOf, avgKw, savedOf, speedRank, batteryShare, estimatePerKm, cheapestSwitch, timeBands, records, parseOil, KINDS, lastDay, nightsOf, visitOrder, trips, landmarks, visitsCSV, parseReceipt, niceTicks };
 });

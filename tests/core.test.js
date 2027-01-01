@@ -244,3 +244,30 @@ test('ประวัติรถ: จอดที่ไหนนานเท่
   assert.deepEqual([tl[2].from, tl[2].to, tl[2].socFrom, tl[2].socTo], [T(8, 30), T(17, 2), 75, 90]);
   assert.deepEqual(C.carTimeline([]), []);
 });
+
+test('ค่าประมาณต่อกิโลเมตรใช้ราคาที่จ่ายจริง', () => {
+  assert.equal(C.estimatePerKm([ch('2027-01-01')]), null);
+  const e = C.estimatePerKm([ch('2027-01-01', { kwh: 10, cost: 70 })], { carKwh100: 15, share: 0.75 });
+  assert.equal(e.kwhPer100, 20);
+  assert.ok(Math.abs(e.perKm - 1.4) < 1e-9);
+});
+
+test('ค่ายถูกสุด ไม่นับค่ายที่เคยใช้ครั้งเดียว และไม่นับครั้งที่ถูกกว่าอยู่แล้ว', () => {
+  const list = [ch('2027-01-01', { provider: 'A', kwh: 10, cost: 50 }), ch('2027-01-02', { provider: 'A', kwh: 10, cost: 50 }),
+    ch('2027-01-03', { provider: 'B', kwh: 10, cost: 80 }), ch('2027-01-04', { provider: 'C', kwh: 10, cost: 10 })];
+  assert.deepEqual(C.cheapestSwitch(list), { name: 'A', perKwh: 5, save: 30 });
+  assert.equal(C.cheapestSwitch(list.slice(0, 2)), null);
+});
+
+test('ช่วงเวลา: หลังเที่ยงคืนเป็นกลางคืน และทุกครั้งอยู่ช่วงเดียว', () => {
+  const at = (h) => ({ ...ch('2027-01-01'), date: `2027-01-01T${h}:30` });
+  const all = Array.from({ length: 24 }, (_, h) => at(String(h).padStart(2, '0')));
+  assert.deepEqual(C.timeBands(all).map((b) => b.count), [6, 5, 5, 8]);
+});
+
+test('ราคาน้ำมัน: ข้ามค่าว่างและค่าผิดปกติ', () => {
+  const d = (a, b) => ({ response: { date: 'วันนี้', stations: { ptt: { gasohol_95: { price: a } }, shell: { gasohol_95: { price: b } } } } });
+  assert.equal(C.parseOil(d('', '38.19')).price, 38.19);
+  assert.equal(C.parseOil(d('0', 'x')), null);
+  assert.equal(C.parseOil(null), null);
+});

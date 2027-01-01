@@ -44,8 +44,9 @@
     if (S.tab === 'travel' && !travel) S.tab = 'home';
     $('[data-tab=travel]').hidden = !travel;
     document.querySelectorAll('[data-tab]').forEach((b) => b.dataset.tab === S.tab ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'));
-    $('#view').innerHTML = { home: viewHome, list: viewList, travel: viewTravel, data: viewData }[S.tab]();
+    $('#view').innerHTML = { home: viewHome, list: viewList, report: viewReport, travel: viewTravel, data: viewData }[S.tab]();
     if (S.tab === 'home') drawChart();
+    if (S.tab === 'report') loadOil();
   }
 
   const latestOdo = () => Core.currentOdo([...S.charges, ...S.visits, ...S.odos]);
@@ -75,8 +76,8 @@
     const prevM = Core.shiftMonth(S.month, -1);
     const prev = Core.summarize(S.charges.filter((c) => Core.monthOf(c) === prevM));
     const saved = inMonth.reduce((a, c) => a + Core.savedOf(c), 0);
-    const perKm = d && d.perKm !== null ? num(d.perKm) : '–';
-    const kmNote = !d ? 'ต้องมีเลขไมล์อย่างน้อย 2 ครั้ง' : d.perKm === null ? `รอค่าใช้จ่าย ${d.missingCost} ครั้ง` : `จาก ${fmt(d.km)} กม.`;
+    const guess = bestPerKm(), perKm = d && d.perKm !== null ? num(d.perKm) : guess ? roughly(guess) + fmt(guess.perKm, 2) : '–';
+    const kmNote = d && d.perKm !== null ? `จาก ${fmt(d.km)} กม.` : guess ? (guess.real ? 'เฉลี่ยทั้งหมด' : 'ค่าประมาณ') : 'รอค่าใช้จ่ายและ kWh';
     return `<div class="stack">${installNotice()}${demoNotice()}
       ${!S.sync && S.charges.some((c) => !isDemo(c)) ? '<div class="notice row"><span>ข้อมูลอยู่ในเครื่องนี้เครื่องเดียว</span><button class="link" data-tab="data">ตั้งค่าสำรองอัตโนมัติ</button></div>'
         : S.sync && S.syncError ? `<div class="notice row"><span>ยังไม่ได้สำรอง: ${esc(S.syncError)}</span><button class="link" data-tab="data">ดู</button></div>` : ''}
@@ -120,11 +121,14 @@
 
   function driveCard() {
     const d = driveStats(), last = latestOdo(), points = S.odos.length + S.charges.filter((c) => has(c.odo)).length;
+    const guess = bestPerKm(), kms = [...S.odos, ...S.charges].map((x) => x.odo).filter(has), stuck = kms.length > 1 && Math.min(...kms) === Math.max(...kms);
     const body = d && d.perKm !== null
       ? `<p class="rate-big">${fmt(d.perKm, 2)} <small>บาทต่อกิโลเมตร</small></p>
         <p>100 บาทวิ่งได้ราว <b>${fmt(100 / d.perKm)} กม.</b>${d.kwhPer100 !== null ? ` ใช้ไฟ ${fmt(d.kwhPer100, 1)} kWh ต่อ 100 กม.` : ''}</p>
         <p class="muted">คิดจาก ${fmt(d.km)} กม. ${d.corrected ? 'ปรับตาม % แบตที่เหลือแล้ว' : 'ยังไม่ได้ปรับตาม % แบต'}${d.km < 300 ? ' ระยะยังสั้น ตัวเลขจะนิ่งขึ้นเมื่อวิ่งมากขึ้น' : ''}</p>`
-      : `<p>${!points ? 'จดเลขไมล์กับ % แบตตอนนี้ไว้เป็นจุดตั้งต้น' : d?.missingCost ? `รอค่าใช้จ่ายของการชาร์จ ${d.missingCost} ครั้ง`
+      : `${guess ? `<p class="rate-big">ราว ${fmt(guess.perKm, 2)} <small>บาทต่อกิโลเมตร</small></p><p>100 บาทวิ่งได้ราว <b>${fmt(100 / guess.perKm)} กม.</b></p>
+        <p class="muted">ค่าประมาณ: รถใช้ไฟ ${CAR_KWH100} kWh ต่อ 100 กม. ตามผู้ผลิต คูณราคาที่คุณจ่ายจริงเฉลี่ย ${fmt(guess.rate, 2)} บาท/kWh รวมไฟที่หายระหว่างชาร์จแล้ว</p>` : ''}
+        <p>${stuck ? `จดไว้ ${points} ครั้ง แต่เลขเท่ากันที่ ${fmt(last)} กม. จึงยังไม่มีระยะให้คิด ขับแล้วจดอีกครั้ง ตัวเลขจะเปลี่ยนเป็นค่าจริง` : !points ? 'จดเลขไมล์กับ % แบตตอนนี้ไว้เป็นจุดตั้งต้น' : d?.missingCost ? `รอค่าใช้จ่ายของการชาร์จ ${d.missingCost} ครั้ง`
         : `มีจุดตั้งต้นแล้ว จดอีกครั้งหลังขับไปสักพัก`}</p><p class="muted">${!points ? 'ครั้งหน้าจดอีกที แอปจะบอกว่าวิ่งกิโลละกี่บาท' : 'ใส่ % แบตทุกครั้งที่จด หรือใส่เลขไมล์ตอนบันทึกการชาร์จ'}</p>`;
     return `<section class="card stack"><div class="row"><h2>วิ่งกิโลละเท่าไร</h2>${last !== null ? `<span class="muted">เลขไมล์ล่าสุด ${fmt(last)} กม.</span>` : ''}</div>${body}
       <div><button class="btn" data-act="newOdo">จดเลขไมล์</button></div>
@@ -226,6 +230,98 @@
       ${pend.length ? `<section class="card"><h2>รอกรอกให้ครบ</h2><ul class="entries">${pend.map(entryRow).join('')}</ul></section>` : ''}
       ${Object.keys(groups).sort().reverse().map((m) => `<section class="card"><div class="row"><h2>${monthLong(m)}</h2><span class="muted">${fmt(Core.summarize(groups[m]).cost)} บาท</span></div>
         <ul class="entries">${[...groups[m]].reverse().map(entryRow).join('')}</ul></section>`).join('')}</div>`;
+  }
+
+  // ---------- รายงาน ----------
+  const CAR_KWH100 = 15.35; // ค่าจากผู้ผลิต (สเปกออสเตรเลีย แบต 58.3 kWh) ใช้จนกว่าจะมีเลขไมล์จริง
+  const HEV_L100 = 4.3, PETROL_KML = 14; // ORA 5 HEV ตาม ECO Sticker และรถเบนซินทั่วไปที่ 14 กม./ลิตร
+  const shareOf = () => { const b = Core.batteryShare(S.charges, BATTERY_KWH); return b?.plausible ? Math.min(1, b.share) : 0.92; };
+  // ค่าจริงจากเลขไมล์ถ้ามี ไม่งั้นค่าประมาณ
+  function bestPerKm() {
+    const d = driveStats();
+    if (d && d.perKm !== null) return { perKm: d.perKm, real: true };
+    const e = Core.estimatePerKm(S.charges, { carKwh100: CAR_KWH100, share: shareOf() });
+    return e && { ...e, real: false };
+  }
+  const roughly = (x) => (x.real ? '' : 'ราว ');
+
+  // ราคาน้ำมันวันนี้ เก็บไว้ในเครื่อง ขอใหม่ไม่เกินทุก 6 ชั่วโมง คำขอไม่มีข้อมูลของผู้ใช้
+  let oilBusy = false;
+  async function loadOil() {
+    try { S.oil ||= JSON.parse(localStorage.getItem('oil')); } catch { /* ไม่มีของเดิม */ }
+    if (oilBusy || (S.oil && Date.now() - S.oil.at < 216e5)) return;
+    oilBusy = true;
+    try {
+      const r = await fetch('https://api.chnwt.dev/thai-oil-api/latest', { signal: AbortSignal.timeout(12000), referrerPolicy: 'no-referrer', credentials: 'omit' });
+      const o = r.ok && Core.parseOil(await r.json());
+      if (o) {
+        S.oil = { ...o, at: Date.now() };
+        try { localStorage.setItem('oil', JSON.stringify(S.oil)); } catch { /* เก็บไม่ได้ก็ยังใช้รอบนี้ได้ */ }
+      }
+      S.oilFailed = !o;
+    } catch { S.oilFailed = true; }
+    oilBusy = false;
+    if (S.tab === 'report') render();
+  }
+
+  function fuelFacts() {
+    const ev = bestPerKm(), km = latestOdo();
+    if (!ev || !S.oil) return null;
+    const ev100 = ev.perKm * 100, hev = HEV_L100 * S.oil.price, petrol = (100 / PETROL_KML) * S.oil.price;
+    return { ev, km, ev100, hev, petrol, saved: has(km) ? (km / 100) * (petrol - ev100) : null };
+  }
+  function barList(rows, unit) {
+    const max = Math.max(...rows.map((r) => r.v)) || 1;
+    return `<ol class="ranks plain">${rows.map((r) => `<li class="${r.on ? 'on' : ''}"><div class="top"><span class="name">${esc(r.name)}</span><span class="rate">${r.label ?? fmt(r.v)}${unit ? ` <small>${unit}</small>` : ''}</span></div>
+      <div class="bar" style="width:${(r.v / max) * 100}%"></div>${r.note ? `<p class="muted">${esc(r.note)}</p>` : ''}</li>`).join('')}</ol>`;
+  }
+  function fuelCard() {
+    const f = fuelFacts();
+    if (!f) return `<section class="card stack"><h2>เทียบกับเติมน้ำมัน</h2><p class="muted">${!bestPerKm() ? 'ต้องมีการชาร์จที่ใส่ทั้งค่าใช้จ่ายและ kWh อย่างน้อย 1 ครั้ง' : S.oilFailed ? 'ดึงราคาน้ำมันไม่ได้ตอนนี้ จะลองใหม่เมื่อเปิดหน้านี้อีกครั้ง' : 'กำลังดึงราคาน้ำมันวันนี้'}</p></section>`;
+    return `<section class="card stack"><h2>เทียบกับเติมน้ำมัน</h2>
+      ${f.saved > 0 ? `<div><p class="muted">วิ่งมา ${fmt(f.km)} กม. ถูกกว่ารถเบนซิน</p><p class="rate-big">ราว ${fmt(Math.round(f.saved / 10) * 10)} <small>บาท</small></p></div>` : !has(f.km) ? '<p class="muted">จดเลขไมล์หนึ่งครั้ง แล้วจะเห็นว่าประหยัดไปกี่บาทแล้ว</p>' : ''}
+      <p><b>ค่าเดินทางต่อ 100 กม.</b></p>
+      ${barList([{ name: 'ORA 5 ของคุณ', v: f.ev100, on: true, label: roughly(f.ev) + fmt(f.ev100), note: f.ev.real ? 'จากเลขไมล์และค่าชาร์จจริง' : 'ค่าประมาณจากราคาชาร์จจริงของคุณ' },
+        { name: 'ORA 5 รุ่นไฮบริด', v: f.hev, note: `${HEV_L100} ลิตรต่อ 100 กม. ตาม ECO Sticker` }, { name: 'รถเบนซินทั่วไป', v: f.petrol, note: `สมมติ ${PETROL_KML} กม. ต่อลิตร` }], 'บาท')}
+      <p class="muted">แก๊สโซฮอล์ 95 ลิตรละ ${fmt(S.oil.price, 2)} บาท (${esc(S.oil.date)}) คิดเฉพาะค่าพลังงาน และใช้ราคานี้กับระยะทางทั้งหมด</p></section>`;
+  }
+  function viewReport() {
+    if (!S.charges.length) return emptyState();
+    const all = Core.summarize(S.charges), sw = Core.cheapestSwitch(S.charges), bands = Core.timeBands(S.charges).filter((b) => b.count), r = Core.records(S.charges);
+    const best = bands.filter((b) => b.perKwh !== null).sort((a, b) => a.perKwh - b.perKwh)[0];
+    const rec = (label, c, value) => c && `<li><button class="entry" data-act="edit" data-id="${esc(c.id)}"><span>${label}<br><span class="muted">${esc([dayLabel(c.date), c.provider, c.station].filter(Boolean).join(' · '))}</span></span><span class="amt">${value}</span></button></li>`;
+    return `<div class="stack"><div class="row"><h1>รายงาน</h1><button class="primary" data-act="sharePic">แชร์เป็นรูป</button></div>${demoNotice()}
+      ${fuelCard()}
+      ${sw ? `<section class="card stack"><h2>ถ้าชาร์จที่ถูกสุดทุกครั้ง</h2><p class="rate-big">ประหยัดได้ ${fmt(sw.save)} <small>บาท</small></p>
+        <p>${esc(sw.name)} ตกหน่วยละ ${fmt(sw.perKwh, 2)} บาท ส่วนคุณจ่ายเฉลี่ย ${fmt(all.perKwh, 2)} บาท</p><p class="muted">เทียบเฉพาะค่ายที่เคยชาร์จตั้งแต่ 2 ครั้ง</p></section>` : ''}
+      <div class="stack cols"><section class="card stack"><h2>ชาร์จช่วงไหนบ่อย</h2>
+        ${barList(bands.map((b) => ({ name: `${b.name} ${pad(b.from)}:00–${pad(b.to)}:00`, v: b.count, note: b.perKwh === null ? '' : `เฉลี่ย ${fmt(b.perKwh, 2)} บาท/kWh`, on: b.count === Math.max(...bands.map((x) => x.count)) })), 'ครั้ง')}
+        ${best && bands.length > 1 ? `<p class="muted">ช่วง${best.name}จ่ายต่อหน่วยถูกสุด แต่ขึ้นกับค่ายที่ใช้ด้วย</p>` : ''}</section>
+      <section class="card"><h2>สถิติของคุณ</h2><ul class="entries">${[rec('ถูกสุดต่อหน่วย', r.cheapest, r.cheapest && fmt(r.cheapest.cost / r.cheapest.kwh, 2) + ' บาท'), rec('แพงสุดต่อหน่วย', r.priciest, r.priciest && fmt(r.priciest.cost / r.priciest.kwh, 2) + ' บาท'),
+        rec('ชาร์จเยอะสุด', r.biggest, r.biggest && fmt(r.biggest.kwh, 1) + ' kWh'), rec('ชาร์จเร็วสุด', r.fastest, r.fastest && fmt(Core.avgKw(r.fastest)) + ' kW')].filter(Boolean).join('')}</ul></section></div></div>`;
+  }
+
+  async function sharePicture() {
+    await document.fonts.ready;
+    const W = 1080, H = 1350, cv = document.createElement('canvas'), x = cv.getContext('2d'), all = Core.summarize(S.charges), f = fuelFacts(), p = bestPerKm(), top = Core.rankBy(S.charges, 'provider')[0];
+    cv.width = W; cv.height = H;
+    const put = (t, px, y, size, weight = 400, color = '#fff') => { x.font = `${weight} ${size}px Anuphan, sans-serif`; x.fillStyle = color; x.fillText(t, px, y); };
+    x.fillStyle = '#0b453c'; x.fillRect(0, 0, W, H);
+    const soft = '#b5d8cf', from = S.charges[0].date, to = S.charges[S.charges.length - 1].date;
+    put('ORA 5 ของฉัน', 80, 150, 64, 700);
+    put(`${dayLabel(from)} ${asDate(from).getFullYear() + 543} – ${dayLabel(to)} ${asDate(to).getFullYear() + 543}`, 80, 215, 38, 400, soft);
+    put('ค่าชาร์จรวม', 80, 370, 42, 400, soft);
+    put(`${fmt(all.cost)} บาท`, 80, 510, 140, 700);
+    put(`${all.count} ครั้ง · ${fmt(all.kwh, 1)} kWh`, 80, 585, 42, 400, soft);
+    const rows = [p && ['วิ่งกิโลเมตรละ', roughly(p) + fmt(p.perKm, 2) + ' บาท'], f?.saved > 0 && ['ถูกกว่ารถเบนซิน', `ราว ${fmt(Math.round(f.saved / 10) * 10)} บาท`], top && ['ค่ายที่ถูกสุด', `${top.name} ${fmt(top.perKwh, 2)}/kWh`], has(latestOdo()) && ['เลขไมล์', fmt(latestOdo()) + ' กม.']].filter(Boolean);
+    rows.forEach(([a, b], i) => {
+      const y = 745 + i * 125;
+      x.fillStyle = 'rgba(255,255,255,.18)'; x.fillRect(80, y - 78, W - 160, 2);
+      put(a, 80, y, 40, 400, soft);
+      x.textAlign = 'right'; put(b, W - 80, y, 46, 650); x.textAlign = 'left';
+    });
+    if (f) put('เทียบรถเบนซินที่ 14 กม./ลิตร และราคาน้ำมันวันนี้', 80, H - 70, 30, 400, soft);
+    return new Promise((ok, no) => cv.toBlob((b) => (b ? ok(b) : no(new Error('สร้างรูปไม่ได้'))), 'image/png'));
   }
 
   // ---------- การเดินทาง ----------
@@ -702,6 +798,7 @@
     backup: async () => saveFile(`ora5-backup-${today()}.json`, JSON.stringify({ app: 'ora5-charge-log', version: 1, charges: S.charges, visits: S.visits, odos: S.odos, receipts: await DB.all('receipts'), photos: await DB.all('photos') }), 'application/json'),
     csvAll: () => saveFile(`ora5-charges-${today()}.csv`, Core.toCSV(S.charges), 'text/csv'),
     csvMonth: () => saveFile(`ora5-charges-${S.month}.csv`, Core.toCSV(S.charges.filter((c) => Core.monthOf(c) === S.month)), 'text/csv'),
+    sharePic: async () => saveFile(`ora5-${today()}.png`, await sharePicture(), 'image/png'),
     share: async () => {
       const text = monthReport();
       if (navigator.share && matchMedia('(pointer:coarse)').matches) return navigator.share({ text }).catch((e) => { if (e.name !== 'AbortError') throw e; });
