@@ -259,6 +259,16 @@
     return out;
   }
 
+  // sure = ใบเดียวกันแน่ (เลขอ้างอิงตรง หรือเวลาเริ่ม ยอดเงิน และ kWh ตรงหมด)
+  // ไม่ sure = วันเดียวกันยอดเท่ากัน อาจเป็นคนละครั้งก็ได้
+  function findDuplicate(charges, o) {
+    const rest = charges.filter((c) => c.id !== o.id);
+    const same = rest.find((c) => (o.ref && c.ref === o.ref) || (has(o.cost) && has(o.kwh) && c.date === o.date && c.cost === o.cost && c.kwh === o.kwh));
+    if (same) return { charge: same, sure: true };
+    const maybe = has(o.cost) && rest.find((c) => c.cost === o.cost && c.date.slice(0, 10) === o.date.slice(0, 10));
+    return maybe ? { charge: maybe, sure: false } : null;
+  }
+
   // ---------- วิเคราะห์การชาร์จ ----------
   const minutesOf = (c) => (c.end ? Math.round((Date.parse(c.end) - Date.parse(c.date)) / 6e4) : null);
   function avgKw(c) {
@@ -508,5 +518,5 @@
     return out;
   }
 
-  return { has, monthOf, byDate, isPending, parseNum, shiftMonth, shiftDay, summarize, distanceStats, monthlySeries, rankBy, frequentPlaces, currentOdo, odoConflict, toCSV, parseBackup, parseSync, syncText, mergeSync, minutesOf, avgKw, savedOf, speedRank, batteryShare, KINDS, lastDay, nightsOf, visitOrder, trips, landmarks, visitsCSV, parseReceipt, niceTicks };
+  return { has, monthOf, byDate, isPending, parseNum, shiftMonth, shiftDay, summarize, distanceStats, monthlySeries, rankBy, frequentPlaces, currentOdo, odoConflict, toCSV, parseBackup, parseSync, syncText, mergeSync, findDuplicate, minutesOf, avgKw, savedOf, speedRank, batteryShare, KINDS, lastDay, nightsOf, visitOrder, trips, landmarks, visitsCSV, parseReceipt, niceTicks };
 });

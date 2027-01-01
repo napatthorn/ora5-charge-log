@@ -401,6 +401,17 @@
     p.hidden = progress === undefined;
     if (progress > 0) p.value = progress; else p.removeAttribute('value');
   }
+  const dupText = (c) => `ใบนี้บันทึกไว้แล้ว (${[dayLabel(c.date) + ' ' + c.date.slice(11), c.provider, has(c.cost) && num(c.cost) + ' บาท'].filter(Boolean).join(' · ')})`;
+  const sureDup = () => (editing ? null : Core.findDuplicate(S.charges, readCharge()))?.sure;
+  let batch = false, skipped = 0; // เลือกมาหลายใบ: ใบที่ซ้ำแน่จะถูกข้ามเอง
+  async function nextReceipt() {
+    const next = queue.shift();
+    if ($('#chargeDlg').open) $('#chargeDlg').close();
+    if (next) { await openCharge(); takeReceipt(next); return; }
+    if (skipped) toast(`เสร็จแล้ว ข้ามใบที่ซ้ำ ${skipped} ใบ`);
+    batch = false;
+    skipped = 0;
+  }
   let queue = []; // ใบเสร็จที่เลือกมาพร้อมกันและรอตรวจทีละใบ
   async function takeReceipt(file) {
     const id = ++scanId;
@@ -422,7 +433,9 @@
     setScan('กำลังเตรียมตัวอ่าน ครั้งแรกอาจใช้เวลาสักครู่', 0);
     try {
       const text = await OCR.read(src, (p) => { if (id === scanId && p !== null) setScan('กำลังอ่านใบเสร็จ', p); });
-      if (id === scanId) fillFrom(text);
+      if (id !== scanId) return;
+      fillFrom(text);
+      if (batch && !touched.size && sureDup()) { skipped++; await nextReceipt(); }
     } catch (e) {
       console.error(e);
       if (id === scanId) setScan(`${e?.message || 'อ่านรูปไม่สำเร็จ'} แนบรูปไว้ให้แล้ว กรอกเองได้เลย`);
@@ -465,8 +478,8 @@
     } else if (!has(o.kwh) && o.socAfter > o.socBefore && has(o.socBefore)) {
       h.textContent = `จาก % แบต น่าจะเข้าแบตราว ${fmt((o.socAfter - o.socBefore) / 100 * BATTERY_KWH, 1)} kWh (ตู้มักคิดมากกว่านี้เล็กน้อย)`;
     }
-    const dup = S.charges.find((c) => c.id !== editing?.id && ((o.ref && c.ref === o.ref) || (has(o.cost) && c.cost === o.cost && c.date.slice(0, 10) === o.date.slice(0, 10))));
-    $('#dupHint').textContent = !dup ? '' : o.ref && dup.ref === o.ref ? 'ใบเสร็จเลขนี้บันทึกไว้แล้ว' : 'มีรายการวันเดียวกันยอดเท่ากันอยู่แล้ว อาจบันทึกซ้ำ';
+    const dup = Core.findDuplicate(S.charges, { ...o, id: editing?.id });
+    $('#dupHint').textContent = !dup ? '' : dup.sure ? dupText(dup.charge) : 'มีรายการวันเดียวกันยอดเท่ากันอยู่แล้ว ถ้าเป็นคนละครั้งบันทึกต่อได้';
     const bad = Core.odoConflict(S.charges, { ...o, id: editing?.id });
     if (bad) {
       g.textContent = bad.kind === 'low' ? `น้อยกว่าครั้งก่อนหน้า (${fmt(bad.km)} กม.)` : `มากกว่าครั้งถัดไป (${fmt(bad.km)} กม.)`;
@@ -494,6 +507,7 @@
     if (o.socBefore > 100 || o.socAfter > 100) return 'แบตเตอรี่ต้องไม่เกิน 100%';
     if (has(o.socBefore) && has(o.socAfter) && o.socAfter < o.socBefore) return 'แบตหลังชาร์จต้องไม่น้อยกว่าก่อนชาร์จ';
     if (o.end && (o.end < o.date || Date.parse(o.end) - Date.parse(o.date) > 2 * 864e5)) { $('#more').open = true; return 'เวลาจบต้องอยู่หลังเวลาเริ่ม และไม่เกิน 2 วัน'; }
+    if (sureDup()) return 'ใบนี้มีอยู่แล้ว จึงไม่บันทึกซ้ำ';
     const pic = typeof receipt === 'string' || (receipt === undefined && editing?.hasReceipt);
     if (!o.provider && !o.station && !has(o.cost) && !has(o.kwh) && !pic) return 'ใส่อย่างน้อยหนึ่งอย่าง: ค่าย ค่าใช้จ่าย พลังงาน หรือรูปใบเสร็จ';
     return '';
@@ -513,9 +527,8 @@
     $('#chargeDlg').close();
     await reload();
     queueSync();
-    const next = queue.shift();
-    if (next) { await openCharge(); takeReceipt(next); }
     toast(Core.isPending(c) ? 'บันทึกแล้ว ค่อยกลับมากรอกที่เหลือได้' : 'บันทึกแล้ว');
+    await nextReceipt();
     navigator.storage?.persist?.().catch(() => {});
   }
 
@@ -597,8 +610,8 @@
   // ---------- เหตุการณ์ ----------
   const find = (arr, el) => arr.find((x) => x.id === el.dataset.id);
   const acts = {
-    new: () => { queue = []; openCharge(); },
-    edit: (el) => { queue = []; openCharge(find(S.charges, el)); },
+    new: () => { queue = []; batch = false; skipped = 0; openCharge(); },
+    edit: (el) => { queue = []; batch = false; skipped = 0; openCharge(find(S.charges, el)); },
     close: (el) => { if (queue.length && el.closest('#chargeDlg') && !confirm(`ยังเหลืออีก ${queue.length} ใบที่ยังไม่ได้ดู ปิดเลยไหม`)) return; el.closest('dialog').close(); },
     pick: (el) => { const e = $('#chargeForm').elements; e.provider.value = el.dataset.provider; e.station.value = el.dataset.station; for (const k of ['provider', 'station']) { touched.add(k); e[k].classList.remove('filled'); } hints(); e.cost.focus(); },
     zoomReceipt: (el) => el.classList.toggle('full'),
@@ -715,7 +728,7 @@
       if (ev.target.id === 'receiptInput') {
         const files = [...ev.target.files];
         ev.target.value = '';
-        if (!editing) queue.push(...files.slice(1));
+        if (!editing && files.length > 1) { queue.push(...files.slice(1)); batch = true; }
         showQueue();
         await takeReceipt(files[0]);
       }

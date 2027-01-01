@@ -196,3 +196,13 @@ test('ซิงก์: เครื่องใหม่ที่ว่างเ
   assert.deepEqual([m.charges.length, m.toLocal.charges.length], [1, 1]);
   assert.throws(() => C.parseSync('{"app":"x"}'));
 });
+
+test('ใบซ้ำ: แน่ใจเมื่อเลขอ้างอิงหรือเวลา+ยอด+kWh ตรง นอกนั้นแค่สงสัย', () => {
+  const a = { ...ch('2026-12-01', { cost: 100, kwh: 20 }), ref: 'R1' };
+  const f = (o) => C.findDuplicate([a], { id: undefined, date: '2026-12-05T10:00', cost: null, kwh: null, ref: '', ...o })?.sure;
+  assert.equal(f({ ref: 'R1' }), true);
+  assert.equal(f({ date: a.date, cost: 100, kwh: 20 }), true);
+  assert.equal(f({ date: '2026-12-01T18:00', cost: 100, kwh: 20 }), false);
+  assert.equal(f({ cost: 100, kwh: 20 }), undefined);
+  assert.equal(C.findDuplicate([a], a), null);
+});
