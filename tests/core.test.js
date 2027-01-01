@@ -229,3 +229,18 @@ test('ซิงก์เลขไมล์ที่จด และไฟล์�
   const m = C.mergeSync(sy({ odos: [a] }), C.parseSync('{"app":"ora5-sync","version":1,"charges":[],"visits":[],"tombs":[]}'));
   assert.deepEqual(C.parseSync(C.syncText(m)).odos, [a]);
 });
+
+test('ประวัติรถ: จอดที่ไหนนานเท่าไร ขับกี่กิโล และไม่นับติดไฟแดงเป็นจอด', () => {
+  const T = (h, m = 0) => Date.UTC(2027, 0, 1, h, m), home = { lat: 13.7, lng: 100.5 }, work = { lat: 13.8, lng: 100.6 };
+  const tl = C.carTimeline([
+    { t: T(7), read: T(7, 55), odo: 1000, soc: 80, ...home },
+    { t: T(8, 5), read: T(8, 5), odo: 1006, soc: 78, lat: 13.75, lng: 100.55 },
+    { t: T(8, 30), read: T(8, 31), odo: 1020, soc: 75, ...work },
+    { t: T(17), read: T(17, 2), odo: 1020, soc: 90, ...work },
+    { t: T(18), read: T(18), odo: 1040, soc: 85, ...home },
+  ]);
+  assert.deepEqual(tl.map((x) => x.type), ['stay', 'drive', 'stay', 'drive', 'stay']);
+  assert.deepEqual([tl[1].km, tl[1].socUsed, tl[1].from, tl[1].to], [20, 5, T(7, 55), T(8, 30)]);
+  assert.deepEqual([tl[2].from, tl[2].to, tl[2].socFrom, tl[2].socTo], [T(8, 30), T(17, 2), 75, 90]);
+  assert.deepEqual(C.carTimeline([]), []);
+});

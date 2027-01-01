@@ -284,6 +284,39 @@
     return maybe ? { charge: maybe, sure: false } : null;
   }
 
+  // ---------- ประวัติรถรายวัน ----------
+  function metersBetween(a, b) {
+    const r = Math.PI / 180, h = Math.sin(((b.lat - a.lat) * r) / 2) ** 2 + Math.cos(a.lat * r) * Math.cos(b.lat * r) * Math.sin(((b.lng - a.lng) * r) / 2) ** 2;
+    return 12742000 * Math.asin(Math.sqrt(h));
+  }
+  // samples: { t: เวลาที่รถส่ง, read: เวลาที่อ่านเจอ (ms), odo, soc, lat, lng }
+  // คืนช่วงจอดกับช่วงขับสลับกัน เวลาละเอียดเท่าที่อ่านได้ ไม่เดาให้ละเอียดกว่านั้น
+  function carTimeline(samples, { minStayMin = 10, nearM = 250 } = {}) {
+    const list = samples.filter((x) => x && has(x.t)).sort((a, b) => a.t - b.t || (a.read ?? 0) - (b.read ?? 0));
+    const spots = [];
+    for (const x of list) {
+      const p = spots[spots.length - 1], seen = Math.max(x.t, x.read ?? 0);
+      const moved = p && ((has(x.odo) && has(p.odo) && x.odo - p.odo >= 1) || (has(x.lat) && has(p.lat) && metersBetween(p, x) > nearM));
+      if (p && !moved) {
+        p.to = Math.max(p.to, seen);
+        p.socTo = x.soc ?? p.socTo;
+        for (const k of ['lat', 'lng', 'odo']) p[k] ??= x[k];
+      } else spots.push({ type: 'stay', from: x.t, to: seen, lat: x.lat, lng: x.lng, odo: x.odo, socFrom: x.soc, socTo: x.soc });
+    }
+    // จุดที่เห็นแวบเดียวระหว่างทาง (ติดไฟแดง) นับเป็นส่วนหนึ่งของการขับ ยกเว้นจุดแรกและจุดล่าสุด
+    const stays = spots.filter((p, i) => i === 0 || i === spots.length - 1 || p.to - p.from >= minStayMin * 6e4);
+    const out = [];
+    for (const [i, p] of stays.entries()) {
+      const q = stays[i - 1];
+      if (q) out.push({
+        type: 'drive', from: q.to, to: p.from, km: has(p.odo) && has(q.odo) ? p.odo - q.odo : null,
+        socUsed: has(p.socFrom) && has(q.socTo) ? q.socTo - p.socFrom : null,
+      });
+      out.push(p);
+    }
+    return out;
+  }
+
   // ---------- วิเคราะห์การชาร์จ ----------
   const minutesOf = (c) => (c.end ? Math.round((Date.parse(c.end) - Date.parse(c.date)) / 6e4) : null);
   function avgKw(c) {
@@ -533,5 +566,5 @@
     return out;
   }
 
-  return { has, monthOf, byDate, isPending, parseNum, shiftMonth, shiftDay, summarize, distanceStats, monthlySeries, rankBy, frequentPlaces, currentOdo, odoConflict, toCSV, parseBackup, parseSync, syncText, mergeSync, findDuplicate, minutesOf, avgKw, savedOf, speedRank, batteryShare, KINDS, lastDay, nightsOf, visitOrder, trips, landmarks, visitsCSV, parseReceipt, niceTicks };
+  return { has, monthOf, byDate, isPending, parseNum, shiftMonth, shiftDay, summarize, distanceStats, monthlySeries, rankBy, frequentPlaces, currentOdo, odoConflict, toCSV, parseBackup, parseSync, syncText, mergeSync, findDuplicate, metersBetween, carTimeline, minutesOf, avgKw, savedOf, speedRank, batteryShare, KINDS, lastDay, nightsOf, visitOrder, trips, landmarks, visitsCSV, parseReceipt, niceTicks };
 });
