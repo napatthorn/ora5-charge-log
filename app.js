@@ -313,7 +313,7 @@
     const any = (keys, open) => { const v = keys.map((k) => c[k]); return v.some((x) => has(x) && open(x)) ? true : v.every(has) ? false : null; };
     const doors = any(['doorFL', 'doorFR', 'doorRL', 'doorRR', 'trunk'], (x) => x === 1), wins = any(['winFL', 'winFR', 'winRL', 'winRR'], (x) => x !== 1);
     return [has(c.lock) && (c.lock === 0 ? ['ล็อกแล้ว'] : ['ยังไม่ล็อก', 1]), doors !== null && (doors ? [c.trunk === 1 ? 'ฝาท้ายเปิดอยู่' : 'ประตูเปิดอยู่', 1] : ['ประตูปิดครบ']),
-      wins !== null && (wins ? ['กระจกเปิดอยู่', 1] : ['กระจกปิดครบ']), c.ac === 1 && ['เปิดแอร์อยู่'], c.charging === 1 ? [`กำลังชาร์จ${c.chargeMin > 0 ? ` เหลือราว ${span(c.chargeMin * 6e4)}` : ''}`] : c.charging === 3 ? ['ชาร์จเสร็จแล้ว'] : c.charging === 6 ? ['ชาร์จขัดข้อง', 1] : c.charging === 2 || c.charging === 5 ? ['เสียบสายแล้ว รอไฟ'] : c.plug === 1 && ['เสียบสายอยู่']].filter(Boolean);
+      wins !== null && (wins ? ['กระจกเปิดอยู่', 1] : ['กระจกปิดครบ']), has(c.ac) && [c.ac === 1 ? 'เปิดแอร์อยู่' : 'ปิดแอร์แล้ว'], c.charging === 1 ? [`กำลังชาร์จ${c.chargeMin > 0 ? ` เหลือราว ${span(c.chargeMin * 6e4)}` : ''}`] : c.charging === 3 ? ['ชาร์จเสร็จแล้ว'] : c.charging === 6 ? ['ชาร์จขัดข้อง', 1] : c.charging === 2 || c.charging === 5 ? ['เสียบสายแล้ว รอไฟ'] : c.plug === 1 && ['เสียบสายอยู่']].filter(Boolean);
   }
   // หัวหน้าแรก: ฉากถนนตามเวลาจริง เส้นกลางถนนสว่างตามแบต
   function sceneCard() {
