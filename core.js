@@ -224,7 +224,11 @@
     const soc = numOr(o.soc);
     return { id: o.id, date: o.date, odo: o.odo, soc: soc !== null && soc <= 100 ? soc : null, updatedAt: numOr(o.updatedAt) ?? 0 };
   }
-  const CLEAN = { charges: cleanCharge, visits: cleanVisit, odos: cleanOdo };
+  function cleanPlace(p) {
+    const lat = coord(p?.lat, 90), lng = coord(p?.lng, 180);
+    return p && okId(p.id) && strOr(p.name) && lat !== null && lng !== null ? { id: p.id, name: p.name, lat, lng, updatedAt: numOr(p.updatedAt) ?? 0 } : null;
+  }
+  const CLEAN = { charges: cleanCharge, visits: cleanVisit, odos: cleanOdo, places: cleanPlace };
   const cleanAll = (kind, list) => (Array.isArray(list) ? list : []).map(CLEAN[kind]).filter(Boolean);
 
   // ไฟล์สำรองแบบกดบันทึกเอง มีรูปฝังอยู่ในไฟล์
@@ -238,27 +242,27 @@
     // ชื่อไฟล์รูปคำนวณใหม่ตอนซิงก์ เพราะรูปในไฟล์คือของจริง
     const charges = cleanAll('charges', d.charges).map((c) => ({ ...c, receiptFile: '', hasReceipt: withImg.has(c.id) }));
     const visits = cleanAll('visits', d.visits).map((v) => ({ ...v, photoFiles: [], photoCount: count.get(v.id) || 0 }));
-    return { charges, receipts, visits, photos, odos: cleanAll('odos', d.odos), skipped: d.charges.length - charges.length + arr(d.visits).length - visits.length };
+    return { charges, receipts, visits, photos, odos: cleanAll('odos', d.odos), places: cleanAll('places', d.places), skipped: d.charges.length - charges.length + arr(d.visits).length - visits.length };
   }
 
   // ---------- ซิงก์ ----------
-  const SYNC_KINDS = ['charges', 'visits', 'odos'];
+  const SYNC_KINDS = ['charges', 'visits', 'odos', 'places'];
   const byId = (a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
   function parseSync(text) {
     const d = JSON.parse(text);
     if (!d || d.app !== 'ora5-sync') throw new Error('ไฟล์ข้อมูลใน repo ไม่ใช่ของแอปนี้');
     if (d.version !== 1) throw new Error('ข้อมูลใน repo มาจากแอปรุ่นใหม่กว่า อัปเดตแอปก่อน');
-    const tombs = (Array.isArray(d.tombs) ? d.tombs : []).filter((t) => t && /^(charges|visits|odos):./.test(t.id) && numOr(t.at) !== null).map((t) => ({ id: t.id, at: t.at }));
-    return { charges: cleanAll('charges', d.charges), visits: cleanAll('visits', d.visits), odos: cleanAll('odos', d.odos), tombs };
+    const tombs = (Array.isArray(d.tombs) ? d.tombs : []).filter((t) => t && /^(charges|visits|odos|places):./.test(t.id) && numOr(t.at) !== null).map((t) => ({ id: t.id, at: t.at }));
+    return { charges: cleanAll('charges', d.charges), visits: cleanAll('visits', d.visits), odos: cleanAll('odos', d.odos), places: cleanAll('places', d.places), tombs };
   }
-  const syncText = (m) => JSON.stringify({ app: 'ora5-sync', version: 1, charges: m.charges, visits: m.visits, odos: m.odos, tombs: m.tombs }, null, 1);
+  const syncText = (m) => JSON.stringify({ app: 'ora5-sync', version: 1, charges: m.charges, visits: m.visits, odos: m.odos, places: m.places, tombs: m.tombs }, null, 1);
   // รวมทีละรายการ: แก้ล่าสุดชนะ การลบก็นับเป็นการแก้ ข้อมูลตัวอย่างไม่ซิงก์
   function mergeSync(local, remote) {
     const tomb = new Map();
     for (const t of [...local.tombs, ...remote.tombs]) tomb.set(t.id, Math.max(t.at, tomb.get(t.id) ?? 0));
-    const out = { toLocal: { charges: [], visits: [], odos: [], del: [] } };
+    const out = { toLocal: { charges: [], visits: [], odos: [], places: [], del: [] } };
     for (const kind of SYNC_KINDS) {
-      const L = new Map(cleanAll(kind, local[kind]).filter((x) => !x.id.startsWith('demo-')).map((x) => [x.id, x]));
+      const L = new Map(cleanAll(kind, local[kind] || []).filter((x) => !x.id.startsWith('demo-')).map((x) => [x.id, x]));
       const R = new Map((remote[kind] || []).map((x) => [x.id, x]));
       out[kind] = [];
       for (const id of new Set([...L.keys(), ...R.keys()])) {
@@ -315,6 +319,70 @@
       out.push(p);
     }
     return out;
+  }
+
+  // ไฟล์ car/*.jsonl จากตัวเชื่อมรถ บรรทัดละหนึ่งครั้งที่อ่าน บรรทัดเสียข้ามไป
+  const CAR_KEYS = ['odo', 'soc', 'range', 'charging', 'plug', 'tireFL', 'tireFR', 'tireRL', 'tireRR'];
+  function parseCar(text) {
+    const out = [];
+    for (const line of text.split('\n')) {
+      let d;
+      try { d = JSON.parse(line); } catch { continue; }
+      if (!d || !(d.t > 0) || !(d.read > 0)) continue;
+      const s = { t: d.t, read: d.read, lat: coord(d.lat, 90), lng: coord(d.lng, 180) };
+      if (s.lat === null || s.lng === null) s.lat = s.lng = null;
+      for (const k of CAR_KEYS) s[k] = numOr(d[k]);
+      out.push(s);
+    }
+    return out;
+  }
+  const localStamp = (ms) => { const d = new Date(ms), p = (n) => String(n).padStart(2, '0'); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`; };
+  // แบ่งไทม์ไลน์เป็นรายวัน ใหม่สุดก่อน ช่วงจอดข้ามคืนอยู่ในทุกวันที่จอด การขับนับในวันที่ถึง
+  function carDays(timeline) {
+    const days = new Map(), get = (k) => days.get(k) || days.set(k, { day: k, km: 0, socUsed: 0, driveMs: 0, items: [] }).get(k);
+    timeline.forEach((x, i) => {
+      if (x.type === 'drive') {
+        const d = get(localStamp(x.to).slice(0, 10)), ms = x.to - x.from;
+        // ช่วงที่ตัวเชื่อมไม่ได้อ่าน เวลาออกจริงไม่รู้ จึงไม่นับเป็นเวลาขับ
+        const vague = ms > 18e5 && (!has(x.km) || x.km / (ms / 36e5) < 10);
+        d.km += x.km ?? 0; d.socUsed += Math.max(0, x.socUsed ?? 0);
+        if (!vague) d.driveMs += ms;
+        d.items.push({ ...x, vague });
+        return;
+      }
+      const a = localStamp(x.from).slice(0, 10), b = localStamp(x.to).slice(0, 10);
+      for (let k = a; k <= b; k = shiftDay(k, 1)) get(k).items.push({ ...x, before: k > a, after: k < b, open: i === timeline.length - 1 });
+    });
+    return [...days.values()].sort((p, q) => (p.day < q.day ? 1 : -1));
+  }
+  // ช่วงที่แบตเพิ่มแต่ไม่มีรายการชาร์จใกล้เวลานั้น
+  function missingCharges(samples, charges, { minGain = 5, nearMs = 36e5 } = {}) {
+    const list = samples.filter((x) => has(x.soc)).sort((a, b) => a.t - b.t || a.read - b.read), jumps = [];
+    for (let i = 1; i < list.length; i++) {
+      const p = list[i - 1], x = list[i], last = jumps[jumps.length - 1];
+      if (x.soc <= p.soc) continue;
+      if (last && last.end === p) { last.to = x.t; last.socTo = x.soc; last.end = x; }
+      else jumps.push({ from: p.t, to: x.t, socFrom: p.soc, socTo: x.soc, lat: x.lat, lng: x.lng, end: x });
+    }
+    return jumps.filter((j) => j.socTo - j.socFrom >= minGain && !charges.some((c) => {
+      const t = new Date(c.date).getTime();
+      return t >= j.from - nearMs && t <= j.to + nearMs;
+    })).map(({ end, ...j }) => j);
+  }
+  // ตำบลที่จุดศูนย์กลางใกล้สุด ใกล้เขตตำบลอาจคลาดไปตำบลข้างเคียง
+  function nearestTambon(geo, at) {
+    let best = null, min = 0.09;
+    const k = Math.cos((at.lat * Math.PI) / 180);
+    for (const [prov, amps] of Object.entries(geo)) for (const [amp, tams] of Object.entries(amps)) for (const [name, lat, lng] of tams) {
+      const d = (lat - at.lat) ** 2 + ((lng - at.lng) * k) ** 2;
+      if (d < min) { min = d; best = { tambon: name, amphoe: amp, province: prov }; }
+    }
+    return best && { ...best, label: best.province === 'กรุงเทพมหานคร' ? `แขวง${best.tambon} เขต${best.amphoe}` : `ต.${best.tambon} อ.${best.amphoe}` };
+  }
+  function nearestPlace(list, at, maxM = 200) {
+    let best = null, min = maxM;
+    if (has(at.lat)) for (const p of list) { const d = metersBetween(p, at); if (d <= min) { min = d; best = p; } }
+    return best;
   }
 
   // ---------- วิเคราะห์การชาร์จ ----------
@@ -596,5 +664,5 @@
     return out;
   }
 
-  return { has, monthOf, byDate, isPending, parseNum, shiftMonth, shiftDay, summarize, distanceStats, monthlySeries, rankBy, frequentPlaces, currentOdo, odoConflict, toCSV, parseBackup, parseSync, syncText, mergeSync, findDuplicate, metersBetween, carTimeline, minutesOf, avgKw, savedOf, speedRank, batteryShare, estimatePerKm, cheapestSwitch, timeBands, records, KINDS, lastDay, nightsOf, visitOrder, trips, landmarks, visitsCSV, parseReceipt, niceTicks };
+  return { has, monthOf, byDate, isPending, parseNum, shiftMonth, shiftDay, summarize, distanceStats, monthlySeries, rankBy, frequentPlaces, currentOdo, odoConflict, toCSV, parseBackup, parseSync, syncText, mergeSync, findDuplicate, metersBetween, carTimeline, parseCar, localStamp, carDays, missingCharges, nearestTambon, nearestPlace, minutesOf, avgKw, savedOf, speedRank, batteryShare, estimatePerKm, cheapestSwitch, timeBands, records, KINDS, lastDay, nightsOf, visitOrder, trips, landmarks, visitsCSV, parseReceipt, niceTicks };
 });

@@ -1,9 +1,9 @@
 // ที่เก็บข้อมูลในเครื่อง (IndexedDB) รูปใบเสร็จแยก store เพื่อไม่ต้องโหลดทุกครั้งที่เปิดแอป
 window.DB = (() => {
-  const STORES = ['charges', 'receipts', 'maint', 'visits', 'photos', 'meta', 'tombs', 'odos'];
+  const STORES = ['charges', 'receipts', 'maint', 'visits', 'photos', 'meta', 'tombs', 'odos', 'places'];
   let dbp;
   const open = () => (dbp ||= new Promise((ok, no) => {
-    const r = indexedDB.open('ora5-charge-log', 3);
+    const r = indexedDB.open('ora5-charge-log', 4);
     r.onupgradeneeded = () => STORES.forEach((s) => r.result.objectStoreNames.contains(s) || r.result.createObjectStore(s, { keyPath: 'id' }));
     // อีกหน้าต่างที่ใช้แอปรุ่นใหม่ต้องอัปเกรดฐานข้อมูลได้
     r.onsuccess = () => { r.result.onversionchange = () => r.result.close(); ok(r.result); };

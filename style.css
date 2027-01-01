@@ -175,6 +175,16 @@ progress{width:100%;height:6px;accent-color:var(--accent)}
 dialog input.filled{border-color:var(--accent);background:var(--wash)}
 #dupHint:empty{display:none}
 
+.soc.wide{max-width:none;height:10px;border-radius:5px}
+.place{font-weight:600;text-align:left;min-height:32px;text-decoration:underline dotted var(--base);text-underline-offset:4px;overflow-wrap:anywhere}
+.pin{color:var(--ink2);font-size:.9rem;padding:8px 4px}
+.line{list-style:none;margin:0;padding:0}
+.line li{position:relative;padding:0 0 14px 26px}
+.line li:last-child{padding-bottom:0}
+.line li:not(:last-child)::before{content:"";position:absolute;left:6px;top:14px;bottom:-14px;width:2px;background:var(--line)}
+
+.line .halt::after{content:"";position:absolute;left:0;top:10px;width:14px;height:14px;border-radius:50%;background:var(--accent);box-shadow:0 0 0 3px var(--card)}
+.line .leg p{color:var(--ink2);font-size:.94rem}
 .hero .saved{font-weight:600;color:#fff}
 .steps{margin:0;padding-left:1.3em;display:grid;gap:6px}
 .steps a{color:inherit;font-weight:600}

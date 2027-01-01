@@ -264,3 +264,54 @@ test('ช่วงเวลา: หลังเที่ยงคืนเป็
   const all = Array.from({ length: 24 }, (_, h) => at(String(h).padStart(2, '0')));
   assert.deepEqual(C.timeBands(all).map((b) => b.count), [6, 5, 5, 8]);
 });
+
+const T = (s) => new Date(s).getTime();
+const car = (s, o = {}) => ({ t: T(s), read: T(s), odo: 100, soc: 80, lat: 14, lng: 100, ...o });
+
+test('ข้อมูลรถ: ข้ามบรรทัดเสียและค่าผิดชนิด', () => {
+  const r = C.parseCar('{"t":1,"read":2,"odo":"x","soc":50,"lat":14,"lng":100}\nเสีย\n{"read":2}\n{"t":3,"read":4,"lat":999,"lng":1}');
+  assert.equal(r.length, 2);
+  assert.equal(r[0].odo, null);
+  assert.equal(r[0].soc, 50);
+  assert.equal(r[1].lng, null);
+});
+
+test('รายวัน: จอดข้ามคืนอยู่ทั้งสองวัน การขับนับวันที่ถึง', () => {
+  const d = C.carDays(C.carTimeline([car('2027-01-01T07:00'), car('2027-01-01T07:30'), car('2027-01-01T08:00', { odo: 120, soc: 75, lat: 14.2 }),
+    car('2027-01-02T09:00', { odo: 120, soc: 75, lat: 14.2 }), car('2027-01-02T09:30', { odo: 140, soc: 70 })]));
+  assert.deepEqual(d.map((x) => [x.day, x.km, x.socUsed]), [['2027-01-02', 20, 5], ['2027-01-01', 20, 5]]);
+  const night = d[1].items.at(-1), morning = d[0].items[0];
+  assert.ok(night.after && !night.before && morning.before && !morning.after);
+  assert.ok(d[0].items.at(-1).open);
+  assert.equal(d[1].driveMs, 18e5);
+});
+
+test('รายวัน: ตัวเชื่อมปิดไปนาน ไม่อ้างว่าขับตลอดช่วงนั้น', () => {
+  const d = C.carDays(C.carTimeline([car('2027-01-01T07:00'), car('2027-01-01T17:00', { odo: 120, lat: 14.2 })]));
+  assert.equal(d[0].driveMs, 0);
+  assert.equal(d[0].km, 20);
+  assert.ok(d[0].items.find((x) => x.type === 'drive').vague);
+});
+
+test('แบตเพิ่มโดยไม่มีใบเสร็จ', () => {
+  const s = [car('2027-01-01T07:00', { soc: 40 }), car('2027-01-01T07:10', { soc: 60 }), car('2027-01-01T07:20', { soc: 80 }), car('2027-01-01T09:00', { soc: 70 }), car('2027-01-01T09:10', { soc: 72 })];
+  const m = C.missingCharges(s, []);
+  assert.equal(m.length, 1);
+  assert.deepEqual([m[0].socFrom, m[0].socTo], [40, 80]);
+  assert.equal(C.missingCharges(s, [{ ...ch('2027-01-01'), date: '2027-01-01T07:05' }]).length, 0);
+});
+
+test('ชื่อสถานที่ในเครื่อง: ตำบลใกล้สุด นอกประเทศไม่เดา', () => {
+  const geo = JSON.parse(require('node:fs').readFileSync(require('node:path').join(__dirname, '../geo.json'), 'utf8'));
+  assert.match(C.nearestTambon(geo, { lat: 13.7516, lng: 100.4927 }).label, /^แขวง.+ เขตพระนคร$/);
+  assert.equal(C.nearestTambon(geo, { lat: 35.68, lng: 139.76 }), null);
+  assert.equal(C.nearestPlace([{ name: 'บ้าน', lat: 14, lng: 100 }], { lat: 14.001, lng: 100 }).name, 'บ้าน');
+  assert.equal(C.nearestPlace([{ name: 'บ้าน', lat: 14, lng: 100 }], { lat: 14.01, lng: 100 }), null);
+});
+
+test('ซิงก์ชื่อสถานที่ และการลบชื่อ', () => {
+  const base = { charges: [], visits: [], odos: [], tombs: [] }, p = { id: 'p1', name: 'บ้าน', lat: 14, lng: 100, updatedAt: 5 };
+  const r = C.parseSync(C.syncText(C.mergeSync({ ...base, places: [p] }, base)));
+  assert.deepEqual(r.places, [p]);
+  assert.deepEqual(C.mergeSync({ ...base, places: [p] }, { ...r, tombs: [{ id: 'places:p1', at: 9 }] }).toLocal.del, [['places', 'p1']]);
+});
