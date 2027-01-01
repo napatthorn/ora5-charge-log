@@ -315,3 +315,35 @@ test('ซิงก์ชื่อสถานที่ และการลบ�
   assert.deepEqual(r.places, [p]);
   assert.deepEqual(C.mergeSync({ ...base, places: [p] }, { ...r, tombs: [{ id: 'places:p1', at: 9 }] }).toLocal.del, [['places', 'p1']]);
 });
+
+const M = require('../map.js');
+const trip = () => [car('2027-01-01T07:00'), car('2027-01-01T07:30'), car('2027-01-01T07:40', { odo: 105, lat: 14.05 }), car('2027-01-01T07:50', { odo: 110, lat: 14.1, lng: 100.1 }), car('2027-01-01T08:00', { odo: 120, soc: 75, lat: 14.2 }),
+  car('2027-01-01T17:00', { odo: 120, soc: 75, lat: 14.2 }), car('2027-01-01T17:30', { odo: 140, soc: 70 }), car('2027-01-02T07:30', { odo: 140, soc: 70 }), car('2027-01-02T08:00', { odo: 160, soc: 65, lat: 14.2 }), car('2027-01-02T09:00', { odo: 160, soc: 65, lat: 14.2 })];
+
+test('สถานที่: รวมจุดเดิม นับครั้งและคืน', () => {
+  const { list } = C.carPlaces(C.carTimeline(trip()));
+  assert.deepEqual(list.map((p) => [p.lat, p.count, p.nights]), [[14, 2, 1], [14.2, 2, 0]]);
+});
+
+test('เส้นทาง: ไปกับกลับแยกกัน เที่ยวซ้ำรวมกัน และเก็บแนวที่ละเอียดสุด', () => {
+  const tl = C.carTimeline(trip()), r = C.carRoutes(tl, C.carPlaces(tl).at);
+  assert.deepEqual(r.map((x) => [x.from.lat, x.to.lat, x.count, x.km]), [[14, 14.2, 2, 20], [14.2, 14, 1, 20]]);
+  assert.deepEqual(r[0].path, [[14, 100], [14.05, 100], [14.1, 100.1], [14.2, 100]]);
+});
+
+test('จุดผ่าน: เลือกจุดเลี้ยว เรียงตามทาง ไม่เกินที่กำหนด ทางตรงไม่ต้องมี', () => {
+  assert.deepEqual(C.viaPoints([[14, 100], [14.1, 100], [14.2, 100]]), []);
+  assert.deepEqual(C.viaPoints([[14, 100], [14.1, 100], [14.1, 100.1], [14.2, 100.1]], 2), [[14.1, 100], [14.1, 100.1]]);
+  assert.ok(C.viaPoints(Array.from({ length: 50 }, (_, i) => [14 + i / 100, 100 + (i % 2) / 10])).length === 3);
+});
+
+test('แผนที่: จุดศูนย์กลางทุกตำบลอยู่ในอำเภอของตัวเอง', () => {
+  const fs = require('node:fs'), at = (f) => JSON.parse(fs.readFileSync(require('node:path').join(__dirname, '..', f), 'utf8'));
+  const map = M.decode(at('map.json'));
+  assert.equal(map.districts.length, 928);
+  for (const [p, amps] of Object.entries(at('geo.json'))) for (const [a, list] of Object.entries(amps)) for (const [, lat, lng] of list) {
+    const d = M.districtAt(map, lat, lng);
+    assert.ok(d && d.province === p && d.amphoe === a, `${p} ${a}`);
+  }
+  assert.equal(M.visited(map, [[13.7516, 100.4927], [13.7517, 100.4927], [18.788, 98.985], [35, 139]]).size, 2);
+});

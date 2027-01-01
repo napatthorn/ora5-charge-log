@@ -2,11 +2,13 @@
 @font-face{font-family:Anuphan;src:url(fonts/anuphan-latin-wght-normal.woff2) format("woff2");font-weight:100 700;font-display:swap;unicode-range:U+20-7E,U+A0-FF,U+2013-2014,U+2018-201E,U+2022,U+2026,U+2039-203A}
 :root{
   color-scheme:light dark;
+  --map-sea:#dbe9e8; --map-land:#fbfcfb; --map-seen:#8fd0c2; --map-prov:#d9f0ea; --map-line:#dce4e1; --map-edge:#a9b8b4; --map-go:#00756a; --low:#c4501b;
   --bg:#edf2ef; --hero:#0b453c; --hero2:#b5d8cf; --card:#ffffff; --ink:#16201e; --ink2:#5b6764; --line:#dfe6e4; --base:#b9c4c1;
   --accent:#00897b; --accent-btn:#00756a; --accent-soft:#b9dcd7; --wash:#e5f2f0;
   --danger:#b3262b; --warn-bg:#fff2d6; --warn-ink:#6b4700;
 }
 @media (prefers-color-scheme:dark){:root{
+  --map-sea:#0d1719; --map-land:#232a28; --map-seen:#21695b; --map-prov:#1e3d37; --map-line:#323b38; --map-edge:#55635e; --map-go:#3fd1b4; --low:#f0834f;
   --bg:#0d1412; --hero:#0f4238; --hero2:#a9cfc5; --card:#191919; --ink:#edf2f0; --ink2:#a0aba8; --line:#2f3634; --base:#4a5451;
   --accent:#00a888; --accent-btn:#00806f; --accent-soft:#1f5149; --wash:#16302c;
   --danger:#ff8a86; --warn-bg:#3b2d0c; --warn-ink:#ffdc94;
@@ -39,7 +41,7 @@ button{cursor:pointer;border:0;background:none;padding:0;min-height:44px}
 .notice .link{color:inherit;text-decoration:underline}
 
 .monthbar{display:flex;align-items:center;gap:4px}
-.monthbar h1{flex:1;text-align:center}
+.monthbar h2{flex:1;text-align:center}
 .monthbar button{width:46px;border-radius:10px;font-size:1.5rem}
 .monthbar button:disabled{opacity:.25;cursor:default}
 .hero{display:grid;gap:18px}
@@ -94,7 +96,6 @@ th{font-weight:500;color:var(--ink2)}
 .nav button{display:grid;justify-items:center;gap:2px;font-size:.78rem;font-weight:500;color:var(--ink2);border-radius:12px;padding:5px 0;line-height:1.3}
 .nav svg,.scanbtn svg{width:25px;height:25px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linejoin:round;stroke-linecap:round}
 .nav button[hidden]{display:none}
-.nav:has([data-tab=travel]:not([hidden])){grid-template-columns:repeat(2,1fr) 1.25fr repeat(3,1fr)}
 .nav button[aria-current]{color:var(--accent-btn);font-weight:700}
 @media (prefers-color-scheme:dark){.nav button[aria-current]{color:#4fd0b6}}
 .nav .add{color:var(--ink);font-weight:650}
@@ -149,7 +150,7 @@ dialog input:not(.sr),dialog select,dialog textarea,.search{width:100%;min-width
 .hero .link{color:#fff;text-decoration:underline;text-underline-offset:3px;padding:0}
 .hero .btn{background:rgba(255,255,255,.12);border:0;color:#fff}
 .hero .monthbar{margin:0 -12px -8px}
-.hero .monthbar h1{font-size:1.1rem;font-weight:600}
+.hero .monthbar h2{font-size:1.1rem;font-weight:600}
 .hero :focus-visible{outline-color:#fff}
 .seg,.seg button[aria-pressed=true]{border-color:transparent}
 /* แถวการชาร์จ */
@@ -175,6 +176,36 @@ progress{width:100%;height:6px;accent-color:var(--accent)}
 dialog input.filled{border-color:var(--accent);background:var(--wash)}
 #dupHint:empty{display:none}
 
+.icon{width:44px;display:grid;place-items:center;border-radius:12px;color:var(--ink2)}
+.icon svg,.mapctl svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
+.back{justify-content:flex-start;gap:4px;flex-wrap:nowrap;margin-left:-12px}
+.seg.full{display:grid;grid-auto-flow:column;grid-auto-columns:1fr}
+.seg.full button{padding:0 4px}
+.pills{list-style:none;display:flex;flex-wrap:wrap;gap:6px;margin:0;padding:0}
+.pills:empty{display:none}
+.pills li{background:var(--wash);border-radius:8px;padding:3px 10px;font-size:.88rem}
+.pills .bad{background:var(--warn-bg);color:var(--warn-ink);font-weight:600}
+.tires{display:grid;grid-template-columns:1fr 1fr;gap:10px 16px;margin:0 0 10px}
+.tires dt{color:var(--ink2);font-size:.84rem}
+.tires dd{margin:0;font-weight:650;font-size:1.1rem}
+.tires small{font-weight:400;color:var(--ink2)}
+.soc.low i{background:var(--low)}
+.mapcard{padding:0;overflow:hidden}
+.mapbox{position:relative;height:min(58vh,520px);background:var(--map-sea)}
+.mapbox canvas{width:100%;height:100%;display:block;touch-action:none;cursor:grab}
+.mapctl{position:absolute;right:10px;top:10px;display:grid;background:var(--card);border-radius:12px;box-shadow:0 1px 6px rgba(0,0,0,.18)}
+.mapctl button{width:44px;display:grid;place-items:center}
+.mapctl button+button{border-top:1px solid var(--line)}
+.mapnote{position:absolute;left:10px;right:10px;bottom:10px;display:flex;align-items:center;justify-content:space-between;gap:10px;background:var(--card);border-radius:12px;padding:2px 14px;font-weight:600;box-shadow:0 1px 6px rgba(0,0,0,.18)}
+.mapcard .facts{border:0;padding:14px 20px 18px}
+.facts.four{grid-template-columns:repeat(4,1fr)}
+.picked{padding:12px 20px;border-bottom:1px solid var(--line)}
+.picked:empty{display:none}
+a.link{display:inline-flex;align-items:center;min-height:44px;text-decoration:none;margin-right:10px}
+.spot{display:grid;grid-template-columns:40px 1fr;gap:12px;padding:12px 0 4px}
+.spot .av{width:36px;height:36px;border-radius:50%;background:var(--wash);display:grid;place-items:center;font-weight:700;font-size:.9rem}
+.route{padding:12px 0 4px;overflow-wrap:anywhere}
+.route .link,.spot .link,.leg .link{padding:0}
 .soc.wide{max-width:none;height:10px;border-radius:5px}
 .place{font-weight:600;text-align:left;min-height:32px;text-decoration:underline dotted var(--base);text-underline-offset:4px;overflow-wrap:anywhere}
 .pin{color:var(--ink2);font-size:.9rem;padding:8px 4px}

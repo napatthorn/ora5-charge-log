@@ -315,6 +315,7 @@
       if (q) out.push({
         type: 'drive', from: q.to, to: p.from, km: has(p.odo) && has(q.odo) ? p.odo - q.odo : null,
         socUsed: has(p.socFrom) && has(q.socTo) ? q.socTo - p.socFrom : null,
+        path: spots.slice(spots.indexOf(q), spots.indexOf(p) + 1).filter((s) => has(s.lat)).map((s) => [s.lat, s.lng]),
       });
       out.push(p);
     }
@@ -322,7 +323,7 @@
   }
 
   // ไฟล์ car/*.jsonl จากตัวเชื่อมรถ บรรทัดละหนึ่งครั้งที่อ่าน บรรทัดเสียข้ามไป
-  const CAR_KEYS = ['odo', 'soc', 'range', 'charging', 'plug', 'tireFL', 'tireFR', 'tireRL', 'tireRR'];
+  const CAR_KEYS = ['odo', 'soc', 'range', 'charging', 'plug', 'tireFL', 'tireFR', 'tireRL', 'tireRR', 'tempFL', 'tempFR', 'tempRL', 'tempRR', 'lock', 'ac', 'trunk', 'doorFL', 'doorFR', 'doorRL', 'doorRR', 'winFL', 'winFR', 'winRL', 'winRR'];
   function parseCar(text) {
     const out = [];
     for (const line of text.split('\n')) {
@@ -368,6 +369,55 @@
       const t = new Date(c.date).getTime();
       return t >= j.from - nearMs && t <= j.to + nearMs;
     })).map(({ end, ...j }) => j);
+  }
+  // สถานที่ที่เคยจอด รวมจุดที่ห่างกันไม่เกิน nearM เรียงตามจำนวนครั้ง คืน at = ลำดับสถานที่ของแต่ละช่วงจอด
+  function carPlaces(timeline, { minStayMin = 10, nearM = 250 } = {}) {
+    const list = [], at = new Map();
+    for (const x of timeline) {
+      if (x.type !== 'stay' || !has(x.lat)) continue;
+      let p = nearestPlace(list, x, nearM);
+      if (!p) list.push(p = { lat: x.lat, lng: x.lng, count: 0, ms: 0, nights: 0, last: 0 });
+      at.set(x, p);
+      p.last = Math.max(p.last, x.to);
+      p.ms += x.to - x.from;
+      if (x.to - x.from >= minStayMin * 6e4 || x === timeline[timeline.length - 1]) p.count++;
+      for (let d = new Date(x.from).setHours(3, 0, 0, 0); d <= x.to; d += 864e5) if (d >= x.from) p.nights++;
+    }
+    return { list: list.filter((p) => p.count).sort((a, b) => b.count - a.count || b.ms - a.ms), at };
+  }
+  // เส้นทางที่เคยขับ รวมเที่ยวที่ต้นทางและปลายทางเดียวกัน เก็บแนวของเที่ยวที่มีจุดละเอียดสุด
+  function carRoutes(timeline, at) {
+    const g = new Map(), avg = (r, k) => { const v = r.trips.map((t) => t[k]).filter(has); return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null; };
+    timeline.forEach((x, i) => {
+      if (x.type !== 'drive' || x.path.length < 2) return;
+      const a = at.get(timeline[i - 1]), b = at.get(timeline[i + 1]);
+      if (!a || !b || (a === b && x.path.length < 4)) return;
+      if (!g.has(a)) g.set(a, new Map());
+      const r = g.get(a).get(b) || { from: a, to: b, trips: [], path: [], last: 0 };
+      g.get(a).set(b, r);
+      const ms = x.to - x.from, vague = ms > 18e5 && (!has(x.km) || x.km / (ms / 36e5) < 10);
+      r.trips.push({ ms: vague ? null : ms, km: x.km, soc: x.socUsed });
+      r.last = Math.max(r.last, x.to);
+      if (x.path.length > r.path.length) r.path = x.path;
+    });
+    return [...g.values()].flatMap((m) => [...m.values()]).map((r) => ({ from: r.from, to: r.to, path: r.path, last: r.last, count: r.trips.length, ms: avg(r, 'ms'), km: avg(r, 'km'), soc: avg(r, 'soc') }))
+      .sort((a, b) => b.count - a.count || b.last - a.last);
+  }
+  // จุดผ่านที่บอกรูปร่างเส้นทางได้มากสุด ไม่เกิน max จุด เรียงตามทาง
+  function viaPoints(path, max = 3) {
+    const keep = [0, path.length - 1];
+    const off = (i, a, b) => {
+      const k = Math.cos((path[i][0] * Math.PI) / 180), P = (j) => [path[j][1] * k, path[j][0]], [x, y] = P(i), [x1, y1] = P(a), [x2, y2] = P(b), dx = x2 - x1, dy = y2 - y1, L = dx * dx + dy * dy;
+      const t = L ? Math.max(0, Math.min(1, ((x - x1) * dx + (y - y1) * dy) / L)) : 0;
+      return Math.hypot(x - x1 - t * dx, y - y1 - t * dy);
+    };
+    while (keep.length < max + 2) {
+      let best = -1, far = 0.002; // ราว 200 เมตร เบี่ยงน้อยกว่านี้ไม่ต้องบอก
+      for (let s = 0; s + 1 < keep.length; s++) for (let i = keep[s] + 1; i < keep[s + 1]; i++) { const d = off(i, keep[s], keep[s + 1]); if (d > far) { far = d; best = i; } }
+      if (best < 0) break;
+      keep.push(best); keep.sort((a, b) => a - b);
+    }
+    return keep.slice(1, -1).map((i) => path[i]);
   }
   // ตำบลที่จุดศูนย์กลางใกล้สุด ใกล้เขตตำบลอาจคลาดไปตำบลข้างเคียง
   function nearestTambon(geo, at) {
@@ -664,5 +714,5 @@
     return out;
   }
 
-  return { has, monthOf, byDate, isPending, parseNum, shiftMonth, shiftDay, summarize, distanceStats, monthlySeries, rankBy, frequentPlaces, currentOdo, odoConflict, toCSV, parseBackup, parseSync, syncText, mergeSync, findDuplicate, metersBetween, carTimeline, parseCar, localStamp, carDays, missingCharges, nearestTambon, nearestPlace, minutesOf, avgKw, savedOf, speedRank, batteryShare, estimatePerKm, cheapestSwitch, timeBands, records, KINDS, lastDay, nightsOf, visitOrder, trips, landmarks, visitsCSV, parseReceipt, niceTicks };
+  return { has, monthOf, byDate, isPending, parseNum, shiftMonth, shiftDay, summarize, distanceStats, monthlySeries, rankBy, frequentPlaces, currentOdo, odoConflict, toCSV, parseBackup, parseSync, syncText, mergeSync, findDuplicate, metersBetween, carTimeline, parseCar, localStamp, carDays, missingCharges, carPlaces, carRoutes, viaPoints, nearestTambon, nearestPlace, minutesOf, avgKw, savedOf, speedRank, batteryShare, estimatePerKm, cheapestSwitch, timeBands, records, KINDS, lastDay, nightsOf, visitOrder, trips, landmarks, visitsCSV, parseReceipt, niceTicks };
 });

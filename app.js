@@ -16,7 +16,7 @@
   const dayLabel = (s) => asDate(s).toLocaleDateString('th-TH', { day: 'numeric', month: 'short' });
   const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 
-  const S = { charges: [], visits: [], odos: [], places: [], samples: [], days: 7, histBy: 'car', sync: null, syncing: false, syncError: '', travelBy: 'trips', query: '', tab: 'home', month: today().slice(0, 7), metric: 'cost', rankKey: 'provider', rankScope: 'all' };
+  const S = { charges: [], visits: [], odos: [], places: [], samples: [], days: 7, more: 20, carView: 'map', focus: null, pick: null, mapView: null, sync: null, syncing: false, syncError: '', travelBy: 'trips', query: '', tab: 'home', month: today().slice(0, 7), metric: 'cost', rankKey: 'provider', rankScope: 'all' };
   let editing = null;
   let receipt; // undefined = ไม่เปลี่ยน, null = เอาออก, string = รูปใหม่
 
@@ -42,14 +42,14 @@
 
   // ---------- หน้าจอ ----------
   function render() {
-    // หน้าเดินทางเป็นแบบกรอกเอง จึงแสดงเฉพาะคนที่มีบันทึกเดิม จนกว่าจะมีข้อมูลจากรถเข้ามาเอง
-    const travel = S.visits.length > 0;
-    if (S.tab === 'travel' && !travel) S.tab = 'home';
-    $('[data-tab=travel]').hidden = !travel;
-    document.querySelectorAll('[data-tab]').forEach((b) => b.dataset.tab === S.tab ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'));
-    $('#view').innerHTML = { home: viewHome, list: viewList, report: viewReport, travel: viewTravel, data: viewData }[S.tab]();
+    // บันทึกการเดินทางแบบกรอกเองเหลือไว้ให้คนที่มีของเดิม
+    if (S.tab === 'travel' && !S.visits.length) S.tab = 'car';
+    document.querySelectorAll('.nav [data-tab]').forEach((b) => b.dataset.tab === S.tab ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'));
+    $('#view').innerHTML = { home: viewHome, list: viewList, car: viewCar, report: viewReport, travel: viewTravel, data: viewData }[S.tab]();
     if (S.tab === 'home') drawChart();
-    if (S.samples.length && (S.tab === 'home' || S.tab === 'list')) loadGeo();
+    if (S.tab === 'car') loadShapes();
+    mountMap();
+    if (S.samples.length && (S.tab === 'home' || S.tab === 'car')) loadGeo();
   }
 
   const latestOdo = () => Core.currentOdo([...S.charges, ...S.visits, ...S.odos, ...S.samples]);
@@ -85,13 +85,13 @@
     const saved = inMonth.reduce((a, c) => a + Core.savedOf(c), 0);
     const guess = bestPerKm(), perKm = d && d.perKm !== null ? num(d.perKm) : guess ? roughly(guess) + fmt(guess.perKm, 2) : '–';
     const kmNote = d && d.perKm !== null ? `จาก ${fmt(d.km)} กม.` : guess ? (guess.real ? 'เฉลี่ยทั้งหมด' : 'ค่าประมาณ') : 'รอค่าใช้จ่ายและ kWh';
-    return `<div class="stack">${installNotice()}${demoNotice()}
+    return `<div class="stack"><div class="row"><h1>ORA 5</h1><button class="icon" data-tab="data" aria-label="ตั้งค่าและข้อมูล"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg></button></div>${installNotice()}${demoNotice()}
       ${!S.sync && S.charges.some((c) => !isDemo(c)) ? '<div class="notice row"><span>ข้อมูลอยู่ในเครื่องนี้เครื่องเดียว</span><button class="link" data-tab="data">ตั้งค่าสำรองอัตโนมัติ</button></div>'
         : S.sync && S.syncError ? `<div class="notice row"><span>ยังไม่ได้สำรอง: ${esc(S.syncError)}</span><button class="link" data-tab="data">ดู</button></div>` : ''}
-      <section class="card hero">
+      ${carCard()}<section class="card hero">
       <div class="monthbar">
         <button data-act="prevMonth" aria-label="เดือนก่อนหน้า">‹</button>
-        <h1>${monthLong(S.month)}</h1>
+        <h2>${monthLong(S.month)}</h2>
         <button data-act="nextMonth" aria-label="เดือนถัดไป" ${S.month >= today().slice(0, 7) ? 'disabled' : ''}>›</button>
       </div>
         <div><p class="muted">${S.month === today().slice(0, 7) ? "ค่าชาร์จเดือนนี้" : "ค่าชาร์จทั้งเดือน"}</p>
@@ -107,7 +107,7 @@
         ${d && d.kwhPer100 !== null ? `<p class="muted">ใช้ไฟประมาณ ${fmt(d.kwhPer100, 1)} kWh ต่อ 100 กม.</p>` : ''}
         <div><button class="btn" data-act="share">แชร์สรุปเดือนนี้</button></div>
       </section>
-      ${carCard()}${driveCard()}
+      ${driveCard()}
       <div class="stack cols">
         <section class="card stack">
           <div class="row"><h2>${S.metric === 'cost' ? 'ค่าชาร์จรายเดือน (บาท)' : 'พลังงานรายเดือน (kWh)'}</h2>
@@ -229,13 +229,11 @@
       <span class="muted">${esc(meta)}${c.socAfter > c.socBefore && has(c.socBefore) ? `<span class="soc"><i style="left:${c.socBefore}%;width:${c.socAfter - c.socBefore}%"></i></span>` : ''}</span><span class="muted">${!pend && c.kwh > 0 ? fmt(c.cost / c.kwh, 2) + ' /kWh' : ''}</span></button></li>`;
   }
   function viewList() {
-    const pick = S.samples.length ? `<div class="seg" role="group" aria-label="ประวัติ" style="justify-self:start">${seg('histBy', 'car', 'รถไปไหน')}${seg('histBy', 'charge', 'การชาร์จ')}</div>` : '';
-    if (pick && S.histBy === 'car') return `<div class="stack"><h1>ประวัติ</h1>${pick}${carHistory()}</div>`;
     if (!S.charges.length) return emptyState();
     const groups = {};
     for (const c of S.charges) (groups[Core.monthOf(c)] ||= []).push(c);
     const pend = S.charges.filter(Core.isPending);
-    return `<div class="stack"><h1>ประวัติการชาร์จ</h1>${pick}${demoNotice()}
+    return `<div class="stack"><h1>ประวัติการชาร์จ</h1>${demoNotice()}
       ${pend.length ? `<section class="card"><h2>รอกรอกให้ครบ</h2><ul class="entries">${pend.map(entryRow).join('')}</ul></section>` : ''}
       ${Object.keys(groups).sort().reverse().map((m) => `<section class="card"><div class="row"><h2>${monthLong(m)}</h2><span class="muted">${fmt(Core.summarize(groups[m]).cost)} บาท</span></div>
         <ul class="entries">${[...groups[m]].reverse().map(entryRow).join('')}</ul></section>`).join('')}</div>`;
@@ -267,25 +265,107 @@
     return known ? known.name : (geo && Core.nearestTambon(geo, p)?.label) || 'ดูตำแหน่งในแผนที่';
   }
   const nameButton = (p, spots) => (has(p.lat) ? `<button class="place" data-act="namePlace" data-lat="${p.lat}" data-lng="${p.lng}" aria-label="ตั้งชื่อ ${esc(placeLabel(p, spots))}">${esc(placeLabel(p, spots))}</button>` : 'ไม่ทราบตำแหน่ง');
+  // สถานะรถจากรหัสของ GWM: ล็อก 0 = ล็อกแล้ว, ประตู 1 = เปิด, กระจก 1 = ปิดสนิท
+  function carState(c) {
+    const any = (keys, open) => { const v = keys.map((k) => c[k]); return v.some((x) => has(x) && open(x)) ? true : v.every(has) ? false : null; };
+    const doors = any(['doorFL', 'doorFR', 'doorRL', 'doorRR', 'trunk'], (x) => x === 1), wins = any(['winFL', 'winFR', 'winRL', 'winRR'], (x) => x !== 1);
+    return [has(c.lock) && (c.lock === 0 ? ['ล็อกแล้ว'] : ['ยังไม่ล็อก', 1]), doors !== null && (doors ? [c.trunk === 1 ? 'ฝาท้ายเปิดอยู่' : 'ประตูเปิดอยู่', 1] : ['ประตูปิดครบ']),
+      wins !== null && (wins ? ['กระจกเปิดอยู่', 1] : ['กระจกปิดครบ']), c.ac === 1 && ['เปิดแอร์อยู่'], c.charging === 1 ? ['กำลังชาร์จ'] : c.plug === 1 && ['เสียบสายอยู่']].filter(Boolean);
+  }
   function carCard() {
     const c = S.samples[S.samples.length - 1];
     if (!c) return '';
-    const day = Core.localStamp(c.t).slice(0, 10), tires = ['tireFL', 'tireFR', 'tireRL', 'tireRR'].map((k) => c[k]);
+    const day = Core.localStamp(c.t).slice(0, 10), W = [['หน้าซ้าย', 'FL'], ['หน้าขวา', 'FR'], ['หลังซ้าย', 'RL'], ['หลังขวา', 'RR']].filter(([, k]) => has(c['tire' + k]));
     return `<section class="card stack"><div class="row"><h2>รถตอนนี้</h2><span class="muted">รถส่งมา ${day === today() ? '' : dayLabel(day) + ' '}${clock(c.t)}</span></div>
       <div class="carnow"><p class="rate-big">${has(c.soc) ? fmt(c.soc) + '%' : '–'} <small>${has(c.range) ? `วิ่งได้อีก ${fmt(c.range)} กม.` : ''}</small></p>
-      ${has(c.soc) ? `<span class="soc wide"><i style="left:0;width:${Math.min(100, c.soc)}%"></i></span>` : ''}</div>
-      <p>${nameButton(c)} ${mapPin(c)}</p>
-      <p class="muted">${[has(c.odo) && `เลขไมล์ ${fmt(c.odo)} กม.`, tires.every(has) && `ลมยาง หน้า ${fmt(tires[0] / 6.895)}/${fmt(tires[1] / 6.895)} หลัง ${fmt(tires[2] / 6.895)}/${fmt(tires[3] / 6.895)} psi`].filter(Boolean).join(' · ')}</p></section>`;
+      ${has(c.soc) ? `<span class="soc wide ${c.soc <= 20 ? 'low' : ''}"><i style="left:0;width:${Math.min(100, c.soc)}%"></i></span>` : ''}</div>
+      <p>${nameButton(c, world().spots)} ${mapPin(c)}</p>
+      <ul class="pills">${carState(c).map(([t, bad]) => `<li class="${bad ? 'bad' : ''}">${t}</li>`).join('')}</ul>
+      ${W.length ? `<details><summary>ลมยางและเลขไมล์</summary><dl class="tires">${W.map(([n, k]) => `<div><dt>${n}</dt><dd>${fmt(c['tire' + k] / 6.895)} <small>psi${has(c['temp' + k]) ? ` · ${fmt(c['temp' + k])}°C` : ''}</small></dd></div>`).join('')}</dl>${has(c.odo) ? `<p class="muted">เลขไมล์ ${fmt(c.odo)} กม.</p>` : ''}</details>` : ''}</section>`;
+  }
+
+  // ---------- เดินทาง ----------
+  // คำนวณครั้งเดียวต่อข้อมูลชุดหนึ่ง
+  let memo = {};
+  function world() {
+    if (memo.samples !== S.samples || memo.charges !== S.charges) {
+      const tl = Core.carTimeline(S.samples), { list, at } = Core.carPlaces(tl);
+      memo = { samples: S.samples, charges: S.charges, tl, places: list, routes: Core.carRoutes(tl, at), days: Core.carDays(tl), spots: chargeSpots(tl), drives: tl.filter((x) => x.type === 'drive' && x.path.length > 1) };
+    }
+    return memo;
+  }
+  let shapes = null, shapesBusy = false, map = null;
+  async function loadShapes() {
+    if (shapes || shapesBusy) return;
+    shapesBusy = true;
+    try { const r = await fetch('map.json'); if (!r.ok) throw new Error(r.status); shapes = CarMap.decode(await r.json()); } catch { S.mapFailed = true; }
+    shapesBusy = false;
+    if (S.tab === 'car') render();
+  }
+  const ICON = { plus: '<path d="M12 5v14M5 12h14"/>', minus: '<path d="M5 12h14"/>', fit: '<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>', country: '<circle cx="12" cy="12" r="8.500"/><path d="M3.500 12h17M12 3.500c3 3 3 14 0 17M12 3.500c-3 3-3 14 0 17"/>' };
+  const icon = (k) => `<svg viewBox="0 0 24 24" aria-hidden="true">${ICON[k]}</svg>`;
+  // เปิดนำทางด้วยจุดผ่านเดิม เริ่มจากตำแหน่งที่อยู่ตอนนั้น Google รับจุดผ่านบนมือถือได้ 3 จุด
+  const navUrl = (path) => {
+    const p = ([a, b]) => a + ',' + b, via = Core.viaPoints(path);
+    return `https://www.google.com/maps/dir/?api=1&travelmode=driving&destination=${p(path[path.length - 1])}${via.length ? '&waypoints=' + encodeURIComponent(via.map(p).join('|')) : ''}`;
+  };
+  const navLink = (path, label = 'นำทาง') => `<a class="link" href="${esc(navUrl(path))}" target="_blank" rel="noopener noreferrer">${label}</a>`;
+  const focusButton = (i, kind) => `<button class="link" data-act="showPath" data-kind="${kind}" data-i="${i}">ดูบนแผนที่</button>`;
+
+  function viewCar() {
+    const w = world(), old = S.visits.length ? '<button class="link" data-tab="travel">บันทึกที่เคยกรอกเอง</button>' : '';
+    const head = `<div class="row"><h1>เดินทาง</h1>${old}</div>`;
+    if (!S.samples.length) return `<div class="stack">${head}${mapCard(w)}<section class="card stack"><h2>ยังไม่มีข้อมูลจากรถ</h2><p class="muted">เปิดตัวเชื่อมรถบนคอม แล้วเปิดการสำรองในหน้าตั้งค่า เส้นทางและสถานที่จะขึ้นเองหลังขับครั้งแรก</p></section></div>`;
+    const body = { map: () => mapCard(w), days: carHistory, places: () => placeCards(w), routes: () => routeCards(w) }[S.carView]();
+    return `<div class="stack">${head}<div class="seg full" role="group" aria-label="มุมมอง">${seg('carView', 'map', 'แผนที่')}${seg('carView', 'days', 'รายวัน')}${seg('carView', 'places', 'สถานที่')}${seg('carView', 'routes', 'เส้นทาง')}</div>${body}</div>`;
+  }
+  function mapCard(w) {
+    if (S.mapFailed) return '<section class="card"><p class="muted">โหลดแผนที่ไม่ได้ ลองเปิดแอปใหม่ตอนมีเน็ต</p></section>';
+    const seen = shapes ? CarMap.visited(shapes, S.samples.filter((x) => has(x.lat)).map((x) => [x.lat, x.lng])) : new Set();
+    const provinces = [...new Set([...seen].map((d) => d.province))], odo = S.samples.map((x) => x.odo).filter(has), km = odo.length ? odo[odo.length - 1] - odo[0] : 0;
+    w.seen = seen;
+    return `<section class="card mapcard"><div class="mapbox"><canvas id="map" role="img" aria-label="แผนที่ประเทศไทย ไปมาแล้ว ${provinces.length} จังหวัด ${seen.size} อำเภอ"></canvas>
+        <div class="mapctl"><button data-act="mapIn" aria-label="ขยาย">${icon('plus')}</button><button data-act="mapOut" aria-label="ย่อ">${icon('minus')}</button><button data-act="mapMine" aria-label="ดูเฉพาะที่เคยไป">${icon('fit')}</button><button data-act="mapAll" aria-label="ดูทั้งประเทศ">${icon('country')}</button></div>
+        ${S.focus ? `<div class="mapnote"><span>${esc(S.focus.title)}</span><button class="link" data-act="clearPath">ปิด</button></div>` : ''}</div>
+      <div id="mapPick" aria-live="polite">${pickCard()}</div>
+      <dl class="facts four"><div><dt>จังหวัด</dt><dd>${provinces.length}<small>จาก 77</small></dd></div><div><dt>อำเภอ</dt><dd>${seen.size}<small>จาก 928</small></dd></div><div><dt>สถานที่</dt><dd>${w.places.length}<small>แห่ง</small></dd></div><div><dt>ระยะ</dt><dd>${fmt(km)}<small>กม.</small></dd></div></dl></section>
+      ${provinces.length ? `<p class="muted">ไปมาแล้ว: ${esc(provinces.join(' '))}</p><div><button class="btn" data-act="shareMap">แชร์แผนที่เป็นรูป</button></div>` : ''}`;
+  }
+  const placeFacts = (p) => [`${p.count} ครั้ง`, p.ms >= 6e4 && `รวม ${span(p.ms)}`, p.nights && `ค้าง ${p.nights} คืน`, `ล่าสุด ${dayLabel(Core.localStamp(p.last))}`].filter(Boolean).join(' · ');
+  function pickCard() {
+    const p = S.pick;
+    return p ? `<div class="picked"><p>${nameButton(p, world().spots)}</p><p class="muted">${placeFacts(p)}</p><p>${navLink([[p.lat, p.lng]], 'นำทางไปที่นี่')} ${mapPin(p)}</p></div>` : '';
+  }
+  function placeCards(w) {
+    if (!w.places.length) return '<section class="card"><p class="muted">ยังไม่มีที่ที่รถจอดนานเกิน 10 นาที</p></section>';
+    return `<section class="card"><ol class="entries">${w.places.slice(0, S.more).map((p, i) => `<li class="spot"><span class="av" aria-hidden="true">${i + 1}</span><div><p>${nameButton(p, w.spots)}</p><p class="muted">${placeFacts(p)}</p><p>${navLink([[p.lat, p.lng]])} <button class="link" data-act="showPlace" data-i="${i}">ดูบนแผนที่</button></p></div></li>`).join('')}</ol></section>
+      ${w.places.length > S.more ? '<button class="btn" data-act="morePlaces">ดูเพิ่ม</button>' : ''}<p class="muted">แตะชื่อเพื่อตั้งชื่อเอง ชื่อจะใช้ทุกที่ในแอป</p>`;
+  }
+  function routeCards(w) {
+    if (!w.routes.length) return '<section class="card stack"><h2>ยังไม่มีเส้นทาง</h2><p class="muted">ขับครั้งถัดไปแล้วเส้นทางจะขึ้นที่นี่เอง เปิดนำทางซ้ำได้</p></section>';
+    return `<section class="card"><ul class="entries">${w.routes.slice(0, S.more).map((r, i) => `<li class="route"><p><b>${esc(placeLabel(r.from, w.spots))}</b> → <b>${esc(placeLabel(r.to, w.spots))}</b></p>
+        <p class="muted">${[`${r.count} เที่ยว`, has(r.km) && `${r.count > 1 ? 'เฉลี่ย ' : ''}${fmt(r.km)} กม.`, has(r.ms) && span(r.ms), r.soc > 0 && `แบต ${fmt(r.soc)}%`].filter(Boolean).join(' · ')}</p>
+        <p>${navLink(r.path, 'นำทางทางเดิม')} ${focusButton(i, 'route')}</p></li>`).join('')}</ul></section>
+      ${w.routes.length > S.more ? '<button class="btn" data-act="morePlaces">ดูเพิ่ม</button>' : ''}<p class="muted">นำทางเริ่มจากจุดที่คุณอยู่ ผ่านจุดสำคัญของทางเดิมไม่เกิน 3 จุด Google Maps อาจเลือกถนนต่างจากเดิมบางช่วง</p>`;
+  }
+  function mountMap() {
+    const el = $('#map');
+    if (map) { S.mapView = map.view() || S.mapView; map.destroy(); map = null; }
+    if (!el || !shapes) return;
+    const w = world();
+    map = CarMap.mount(el, shapes, { visited: w.seen, paths: w.drives.map((d) => d.path), focus: S.focus?.path, spots: w.places.map((p) => ({ ...p, name: placeLabel(p, w.spots), place: p })) },
+      { view: S.mapView, onPick: (s) => { S.pick = s?.place || null; $('#mapPick').innerHTML = pickCard(); } });
+    if (!S.mapView && !S.focus && w.places.length) requestAnimationFrame(() => setTimeout(() => map?.mine(), 350));
   }
   function carHistory() {
-    const tl = Core.carTimeline(S.samples), spots = chargeSpots(tl), days = Core.carDays(tl), shown = days.slice(0, S.days);
+    const { spots, days, drives } = world(), shown = days.slice(0, S.days);
     const miss = Core.missingCharges(S.samples, S.charges).filter((m) => Date.now() - m.to < 14 * 864e5);
     const row = (x) => x.type === 'drive'
-      ? `<li class="leg"><p>${x.vague ? `ออกหลัง ${clock(x.from)} ถึง ${clock(x.to)}` : `ขับ ${span(x.to - x.from)}`} · ${!has(x.km) ? 'ไม่ทราบระยะ' : x.km < 1 ? 'ไม่ถึง 1 กม.' : fmt(x.km) + ' กม.'}${x.socUsed > 0 ? ` · ใช้แบต ${fmt(x.socUsed)}%` : ''}</p></li>`
+      ? `<li class="leg"><p>${x.vague ? `ออกหลัง ${clock(x.from)} ถึง ${clock(x.to)}` : `ขับ ${span(x.to - x.from)}`} · ${!has(x.km) ? 'ไม่ทราบระยะ' : x.km < 1 ? 'ไม่ถึง 1 กม.' : fmt(x.km) + ' กม.'}${x.socUsed > 0 ? ` · ใช้แบต ${fmt(x.socUsed)}%` : ''}</p>${x.path.length > 1 ? `<p>${focusButton(drives.findIndex((d) => d.to === x.to), 'drive')} ${navLink(x.path, 'นำทางทางเดิม')}</p>` : ''}</li>`
       : `<li class="halt"><p>${nameButton(x, spots)} ${mapPin(x)}</p><p class="muted">${x.before && x.after ? 'จอดทั้งวัน' : x.before ? (x.open ? `จอดข้ามคืน อ่านล่าสุด ${clock(x.to)}` : `จอดข้ามคืน ออก ${clock(x.to)}`) : x.after ? `ถึง ${clock(x.from)} จอดข้ามคืน` : x.open ? `ถึง ${clock(x.from)} ยังจอดอยู่ตอนอ่านล่าสุด ${clock(x.to)}` : `${clock(x.from)} – ${clock(x.to)}`}${x.to - x.from >= 6e4 ? ` · รวม ${span(x.to - x.from)}` : ''}${x.socTo - x.socFrom >= 3 ? ` · แบตเพิ่ม ${fmt(x.socFrom)}→${fmt(x.socTo)}%` : ''}</p></li>`;
     return `${miss.map((m) => `<div class="notice row"><span>แบตเพิ่ม ${fmt(m.socFrom)}→${fmt(m.socTo)}% เมื่อ ${dayLabel(Core.localStamp(m.to))} ${clock(m.to)} แต่ยังไม่มีใบเสร็จ</span><button class="link" data-act="new">ใส่ใบเสร็จ</button></div>`).join('')}
       ${shown.map((d) => `<section class="card stack"><div><h2>${asDate(d.day).toLocaleDateString('th-TH', { weekday: 'long', day: 'numeric', month: 'short' })}</h2>
-        <p class="muted">${d.items.some((x) => x.type === 'drive') ? [`วิ่ง ${fmt(d.km)} กม.`, d.driveMs && `ขับ ${span(d.driveMs)}`, d.socUsed && `ใช้แบต ${fmt(d.socUsed)}%`].filter(Boolean).join(' · ') : 'ไม่ได้ขับ'}</p></div>
+        <p class="muted">${d.items.some((x) => x.type === 'drive') ? [`วิ่ง ${fmt(d.km)} กม.`, d.driveMs && `ขับ ${span(d.driveMs)}`, d.socUsed && `ใช้แบต ${fmt(d.socUsed)}%`, d.km >= 50 && d.socUsed >= 5 && `ราว ${fmt((d.socUsed / 100) * BATTERY_KWH / d.km * 100, 1)} kWh/100 กม.`].filter(Boolean).join(' · ') : 'ไม่ได้ขับ'}</p></div>
         <ol class="line">${d.items.map(row).join('')}</ol></section>`).join('')}
       ${days.length > shown.length ? '<button class="btn" data-act="moreDays">ดูวันก่อนหน้า</button>' : ''}
       <p class="muted">แตะชื่อสถานที่เพื่อตั้งชื่อเอง เช่น บ้าน เวลาคลาดได้ราว 5 นาที และไม่มีข้อมูลช่วงที่ตัวเชื่อมบนคอมปิดอยู่</p>`;
@@ -457,7 +537,7 @@
   const oldReceipts = () => S.charges.filter((c) => c.hasReceipt && !c.rescanned && !c.end && !isDemo(c));
   function viewData() {
     const old = oldReceipts().length;
-    return `<div class="stack"><h1>ข้อมูลของคุณ</h1>
+    return `<div class="stack"><div class="row back"><button class="icon" data-tab="home" aria-label="กลับ"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14.500 5-7 7 7 7"/></svg></button><h1>ตั้งค่าและข้อมูล</h1></div>
       <p class="muted">การชาร์จ ${fmt(S.charges.length)} รายการ${S.visits.length ? ` และสถานที่ ${fmt(S.visits.length)} บันทึก` : ''}</p>
       ${syncCard()}
       ${old ? `<section class="card stack"><h2>เติมข้อมูลจากใบเสร็จเดิม</h2><p class="muted">มี ${old} ใบที่บันทึกก่อนแอปรู้จักเวลาจบ ส่วนลด และรหัสตู้ แอปจะอ่านซ้ำและเติมเฉพาะช่องที่ว่าง ไม่แก้ยอดเงินหรือ kWh</p><div><button class="btn" data-act="rescan">อ่านใบเสร็จเดิมอีกครั้ง</button></div></section>` : ''}
@@ -782,6 +862,26 @@
     prevMonth: () => { S.month = Core.shiftMonth(S.month, -1); render(); },
     nextMonth: () => { S.month = Core.shiftMonth(S.month, 1); render(); },
     newOdo: () => openOdo(),
+    mapIn: () => map?.zoom(1.8),
+    mapOut: () => map?.zoom(1 / 1.8),
+    mapMine: () => map?.mine(),
+    mapAll: () => map?.country(),
+    shareMap: async () => { const b = await map?.picture(); if (b) await saveFile(`ora5-map-${today()}.png`, b, 'image/png'); },
+    clearPath: () => { S.focus = null; render(); },
+    showPath: (el) => {
+      const w = world(), r = el.dataset.kind === 'route' ? w.routes[+el.dataset.i] : w.drives[+el.dataset.i];
+      if (!r) return;
+      const title = el.dataset.kind === 'route' ? `${placeLabel(r.from, w.spots)} → ${placeLabel(r.to, w.spots)}` : `${dayLabel(Core.localStamp(r.to))} ${clock(r.from)} – ${clock(r.to)}`;
+      map?.destroy(); map = null;
+      Object.assign(S, { focus: { path: r.path, title }, mapView: null, pick: null, carView: 'map' });
+      render(); scrollTo(0, 0);
+    },
+    showPlace: (el) => {
+      const p = world().places[+el.dataset.i];
+      Object.assign(S, { focus: null, pick: p, carView: 'map' });
+      render(); scrollTo(0, 0); setTimeout(() => map?.at(p.lat, p.lng), 60);
+    },
+    morePlaces: () => { S.more += 30; render(); },
     moreDays: () => { S.days += 14; render(); },
     namePlace: async (el) => {
       const at = { lat: +el.dataset.lat, lng: +el.dataset.lng }, old = Core.nearestPlace(S.places, at);
