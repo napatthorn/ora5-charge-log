@@ -376,16 +376,6 @@
       fastest: top(charges.filter((c) => avgKw(c) !== null), avgKw),
     };
   }
-  // ราคาแก๊สโซฮอล์ 95 จากคำตอบของ API คืน null ถ้ารูปแบบเปลี่ยนหรือเลขผิดปกติ
-  function parseOil(d) {
-    const st = d?.response?.stations || {};
-    for (const k of ['ptt', 'shell', ...Object.keys(st)]) {
-      const p = parseNum(st[k]?.gasohol_95?.price);
-      if (p > 10 && p < 150) return { price: p, date: String(d.response.date || '').slice(0, 40) };
-    }
-    return null;
-  }
-
   // ---------- อ่านใบเสร็จ ----------
   const PROVIDER_PATTERNS = [
     [/\bMEA\b|การไฟฟ้านครหลวง/i, 'MEA EV'], [/\bPEA\b|volta\b|การไฟฟ้าส่วนภูมิภาค/i, 'PEA VOLTA'],
@@ -606,5 +596,5 @@
     return out;
   }
 
-  return { has, monthOf, byDate, isPending, parseNum, shiftMonth, shiftDay, summarize, distanceStats, monthlySeries, rankBy, frequentPlaces, currentOdo, odoConflict, toCSV, parseBackup, parseSync, syncText, mergeSync, findDuplicate, metersBetween, carTimeline, minutesOf, avgKw, savedOf, speedRank, batteryShare, estimatePerKm, cheapestSwitch, timeBands, records, parseOil, KINDS, lastDay, nightsOf, visitOrder, trips, landmarks, visitsCSV, parseReceipt, niceTicks };
+  return { has, monthOf, byDate, isPending, parseNum, shiftMonth, shiftDay, summarize, distanceStats, monthlySeries, rankBy, frequentPlaces, currentOdo, odoConflict, toCSV, parseBackup, parseSync, syncText, mergeSync, findDuplicate, metersBetween, carTimeline, minutesOf, avgKw, savedOf, speedRank, batteryShare, estimatePerKm, cheapestSwitch, timeBands, records, KINDS, lastDay, nightsOf, visitOrder, trips, landmarks, visitsCSV, parseReceipt, niceTicks };
 });

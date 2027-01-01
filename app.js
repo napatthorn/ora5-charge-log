@@ -46,7 +46,6 @@
     document.querySelectorAll('[data-tab]').forEach((b) => b.dataset.tab === S.tab ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'));
     $('#view').innerHTML = { home: viewHome, list: viewList, report: viewReport, travel: viewTravel, data: viewData }[S.tab]();
     if (S.tab === 'home') drawChart();
-    if (S.tab === 'report') loadOil();
   }
 
   const latestOdo = () => Core.currentOdo([...S.charges, ...S.visits, ...S.odos]);
@@ -234,7 +233,6 @@
 
   // ---------- รายงาน ----------
   const CAR_KWH100 = 15.35; // ค่าจากผู้ผลิต (สเปกออสเตรเลีย แบต 58.3 kWh) ใช้จนกว่าจะมีเลขไมล์จริง
-  const HEV_L100 = 4.3, PETROL_KML = 14; // ORA 5 HEV ตาม ECO Sticker และรถเบนซินทั่วไปที่ 14 กม./ลิตร
   const shareOf = () => { const b = Core.batteryShare(S.charges, BATTERY_KWH); return b?.plausible ? Math.min(1, b.share) : 0.92; };
   // ค่าจริงจากเลขไมล์ถ้ามี ไม่งั้นค่าประมาณ
   function bestPerKm() {
@@ -245,45 +243,10 @@
   }
   const roughly = (x) => (x.real ? '' : 'ราว ');
 
-  // ราคาน้ำมันวันนี้ เก็บไว้ในเครื่อง ขอใหม่ไม่เกินทุก 6 ชั่วโมง คำขอไม่มีข้อมูลของผู้ใช้
-  let oilBusy = false;
-  async function loadOil() {
-    try { S.oil ||= JSON.parse(localStorage.getItem('oil')); } catch { /* ไม่มีของเดิม */ }
-    if (oilBusy || (S.oil && Date.now() - S.oil.at < 216e5)) return;
-    oilBusy = true;
-    try {
-      const r = await fetch('https://api.chnwt.dev/thai-oil-api/latest', { signal: AbortSignal.timeout(12000), referrerPolicy: 'no-referrer', credentials: 'omit' });
-      const o = r.ok && Core.parseOil(await r.json());
-      if (o) {
-        S.oil = { ...o, at: Date.now() };
-        try { localStorage.setItem('oil', JSON.stringify(S.oil)); } catch { /* เก็บไม่ได้ก็ยังใช้รอบนี้ได้ */ }
-      }
-      S.oilFailed = !o;
-    } catch { S.oilFailed = true; }
-    oilBusy = false;
-    if (S.tab === 'report') render();
-  }
-
-  function fuelFacts() {
-    const ev = bestPerKm(), km = latestOdo();
-    if (!ev || !S.oil) return null;
-    const ev100 = ev.perKm * 100, hev = HEV_L100 * S.oil.price, petrol = (100 / PETROL_KML) * S.oil.price;
-    return { ev, km, ev100, hev, petrol, saved: has(km) ? (km / 100) * (petrol - ev100) : null };
-  }
   function barList(rows, unit) {
     const max = Math.max(...rows.map((r) => r.v)) || 1;
     return `<ol class="ranks plain">${rows.map((r) => `<li class="${r.on ? 'on' : ''}"><div class="top"><span class="name">${esc(r.name)}</span><span class="rate">${r.label ?? fmt(r.v)}${unit ? ` <small>${unit}</small>` : ''}</span></div>
       <div class="bar" style="width:${(r.v / max) * 100}%"></div>${r.note ? `<p class="muted">${esc(r.note)}</p>` : ''}</li>`).join('')}</ol>`;
-  }
-  function fuelCard() {
-    const f = fuelFacts();
-    if (!f) return `<section class="card stack"><h2>เทียบกับเติมน้ำมัน</h2><p class="muted">${!bestPerKm() ? 'ต้องมีการชาร์จที่ใส่ทั้งค่าใช้จ่ายและ kWh อย่างน้อย 1 ครั้ง' : S.oilFailed ? 'ดึงราคาน้ำมันไม่ได้ตอนนี้ จะลองใหม่เมื่อเปิดหน้านี้อีกครั้ง' : 'กำลังดึงราคาน้ำมันวันนี้'}</p></section>`;
-    return `<section class="card stack"><h2>เทียบกับเติมน้ำมัน</h2>
-      ${f.saved > 0 ? `<div><p class="muted">วิ่งมา ${fmt(f.km)} กม. ถูกกว่ารถเบนซิน</p><p class="rate-big">ราว ${fmt(Math.round(f.saved / 10) * 10)} <small>บาท</small></p></div>` : !has(f.km) ? '<p class="muted">จดเลขไมล์หนึ่งครั้ง แล้วจะเห็นว่าประหยัดไปกี่บาทแล้ว</p>' : ''}
-      <p><b>ค่าเดินทางต่อ 100 กม.</b></p>
-      ${barList([{ name: 'ORA 5 ของคุณ', v: f.ev100, on: true, label: roughly(f.ev) + fmt(f.ev100), note: f.ev.real ? 'จากเลขไมล์และค่าชาร์จจริง' : 'ค่าประมาณจากราคาชาร์จจริงของคุณ' },
-        { name: 'ORA 5 รุ่นไฮบริด', v: f.hev, note: `${HEV_L100} ลิตรต่อ 100 กม. ตาม ECO Sticker` }, { name: 'รถเบนซินทั่วไป', v: f.petrol, note: `สมมติ ${PETROL_KML} กม. ต่อลิตร` }], 'บาท')}
-      <p class="muted">แก๊สโซฮอล์ 95 ลิตรละ ${fmt(S.oil.price, 2)} บาท (${esc(S.oil.date)}) คิดเฉพาะค่าพลังงาน และใช้ราคานี้กับระยะทางทั้งหมด</p></section>`;
   }
   function viewReport() {
     if (!S.charges.length) return emptyState();
@@ -291,7 +254,6 @@
     const best = bands.filter((b) => b.perKwh !== null).sort((a, b) => a.perKwh - b.perKwh)[0];
     const rec = (label, c, value) => c && `<li><button class="entry" data-act="edit" data-id="${esc(c.id)}"><span>${label}<br><span class="muted">${esc([dayLabel(c.date), c.provider, c.station].filter(Boolean).join(' · '))}</span></span><span class="amt">${value}</span></button></li>`;
     return `<div class="stack"><div class="row"><h1>รายงาน</h1><button class="primary" data-act="sharePic">แชร์เป็นรูป</button></div>${demoNotice()}
-      ${fuelCard()}
       ${sw ? `<section class="card stack"><h2>ถ้าชาร์จที่ถูกสุดทุกครั้ง</h2><p class="rate-big">ประหยัดได้ ${fmt(sw.save)} <small>บาท</small></p>
         <p>${esc(sw.name)} ตกหน่วยละ ${fmt(sw.perKwh, 2)} บาท ส่วนคุณจ่ายเฉลี่ย ${fmt(all.perKwh, 2)} บาท</p><p class="muted">เทียบเฉพาะค่ายที่เคยชาร์จตั้งแต่ 2 ครั้ง</p></section>` : ''}
       <div class="stack cols"><section class="card stack"><h2>ชาร์จช่วงไหนบ่อย</h2>
@@ -303,7 +265,7 @@
 
   async function sharePicture() {
     await document.fonts.ready;
-    const W = 1080, H = 1350, cv = document.createElement('canvas'), x = cv.getContext('2d'), all = Core.summarize(S.charges), f = fuelFacts(), p = bestPerKm(), top = Core.rankBy(S.charges, 'provider')[0];
+    const W = 1080, H = 1350, cv = document.createElement('canvas'), x = cv.getContext('2d'), all = Core.summarize(S.charges), p = bestPerKm(), top = Core.rankBy(S.charges, 'provider')[0];
     cv.width = W; cv.height = H;
     const put = (t, px, y, size, weight = 400, color = '#fff') => { x.font = `${weight} ${size}px Anuphan, sans-serif`; x.fillStyle = color; x.fillText(t, px, y); };
     x.fillStyle = '#0b453c'; x.fillRect(0, 0, W, H);
@@ -313,14 +275,13 @@
     put('ค่าชาร์จรวม', 80, 370, 42, 400, soft);
     put(`${fmt(all.cost)} บาท`, 80, 510, 140, 700);
     put(`${all.count} ครั้ง · ${fmt(all.kwh, 1)} kWh`, 80, 585, 42, 400, soft);
-    const rows = [p && ['วิ่งกิโลเมตรละ', roughly(p) + fmt(p.perKm, 2) + ' บาท'], f?.saved > 0 && ['ถูกกว่ารถเบนซิน', `ราว ${fmt(Math.round(f.saved / 10) * 10)} บาท`], top && ['ค่ายที่ถูกสุด', `${top.name} ${fmt(top.perKwh, 2)}/kWh`], has(latestOdo()) && ['เลขไมล์', fmt(latestOdo()) + ' กม.']].filter(Boolean);
+    const rows = [p && ['วิ่งกิโลเมตรละ', roughly(p) + fmt(p.perKm, 2) + ' บาท'], top && ['ค่ายที่ถูกสุด', `${top.name} ${fmt(top.perKwh, 2)}/kWh`], has(latestOdo()) && ['เลขไมล์', fmt(latestOdo()) + ' กม.']].filter(Boolean);
     rows.forEach(([a, b], i) => {
       const y = 745 + i * 125;
       x.fillStyle = 'rgba(255,255,255,.18)'; x.fillRect(80, y - 78, W - 160, 2);
       put(a, 80, y, 40, 400, soft);
       x.textAlign = 'right'; put(b, W - 80, y, 46, 650); x.textAlign = 'left';
     });
-    if (f) put('เทียบรถเบนซินที่ 14 กม./ลิตร และราคาน้ำมันวันนี้', 80, H - 70, 30, 400, soft);
     return new Promise((ok, no) => cv.toBlob((b) => (b ? ok(b) : no(new Error('สร้างรูปไม่ได้'))), 'image/png'));
   }
 

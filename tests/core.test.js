@@ -264,10 +264,3 @@ test('ช่วงเวลา: หลังเที่ยงคืนเป็
   const all = Array.from({ length: 24 }, (_, h) => at(String(h).padStart(2, '0')));
   assert.deepEqual(C.timeBands(all).map((b) => b.count), [6, 5, 5, 8]);
 });
-
-test('ราคาน้ำมัน: ข้ามค่าว่างและค่าผิดปกติ', () => {
-  const d = (a, b) => ({ response: { date: 'วันนี้', stations: { ptt: { gasohol_95: { price: a } }, shell: { gasohol_95: { price: b } } } } });
-  assert.equal(C.parseOil(d('', '38.19')).price, 38.19);
-  assert.equal(C.parseOil(d('0', 'x')), null);
-  assert.equal(C.parseOil(null), null);
-});
