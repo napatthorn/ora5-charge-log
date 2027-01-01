@@ -5,56 +5,61 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>สมุดชาร์จ ORA 5</title>
 <meta name="description" content="บันทึกการชาร์จรถไฟฟ้าทุกค่ายไว้ที่เดียว">
-<meta name="theme-color" content="#f4f7f6" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#0e1211" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#edf2ef" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0d1412" media="(prefers-color-scheme: dark)">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="สมุดชาร์จ">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-180.png">
+<link rel="preload" href="fonts/anuphan-thai-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 <main id="view" tabindex="-1"></main>
 
 <nav class="nav" aria-label="เมนูหลัก">
-  <button data-tab="home">ภาพรวม</button>
-  <button data-tab="list">ประวัติชาร์จ</button>
-  <button class="add" data-act="new">บันทึกชาร์จ</button>
-  <button data-tab="travel">เดินทาง</button>
-  <button data-tab="care">ดูแลรถ</button>
+  <button data-tab="home"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V11M10 20V4M16 20v-7M21 20H3"/></svg>ภาพรวม</button>
+  <button data-tab="list"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6"/></svg>ประวัติ</button>
+  <button class="add" data-act="new"><span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2 5 13.5h6L10 22l9-12.5h-6.5z"/></svg></span>บันทึกชาร์จ</button>
+  <button data-tab="travel"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s7-6.2 7-11.5a7 7 0 0 0-14 0C5 14.800 12 21 12 21z"/><circle cx="12" cy="9.500" r="2.500"/></svg>เดินทาง</button>
+  <button data-tab="care"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 16V11l2-5h10l2 5v5zM5 11h14M7 16v3M17 16v3"/></svg>ดูแลรถ</button>
 </nav>
 
 <dialog id="chargeDlg" aria-labelledby="chargeTitle">
   <form id="chargeForm" novalidate>
     <header><h2 id="chargeTitle">บันทึกการชาร์จ</h2><button type="button" class="link" data-act="close">ยกเลิก</button></header>
     <div class="body">
+      <div class="scan">
+        <label class="scanbtn"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3M8 9h8M8 12h8M8 15h5"/></svg><span><strong id="scanLabel">อ่านจากรูปใบเสร็จ</strong>ถ่ายหรือเลือกรูป เลือกหลายใบได้</span><input id="receiptInput" type="file" accept="image/*" multiple class="sr"></label>
+        <button type="button" class="scanimg" id="receiptZoom" data-act="zoomReceipt" aria-label="ขยายหรือย่อรูปใบเสร็จ" hidden><img id="receiptImg" alt="ใบเสร็จที่แนบ"></button>
+        <progress id="scanProgress" max="1" hidden aria-label="กำลังอ่านใบเสร็จ"></progress>
+        <p id="scanStatus" role="status"></p>
+        <div class="row"><button type="button" class="link" data-act="pasteReceipt">วางข้อความที่คัดลอกมา</button><button type="button" class="link danger" id="receiptRemove" data-act="removeReceipt" hidden>เอารูปออก</button></div>
+      </div>
+      <div class="two big">
+        <label>ค่าใช้จ่าย (บาท)<input name="cost" inputmode="decimal" autocomplete="off" placeholder="0"></label>
+        <label>พลังงาน (kWh)<input name="kwh" inputmode="decimal" autocomplete="off" placeholder="0"></label>
+      </div>
+      <p class="hint" id="rateHint" aria-live="polite"></p>
+      <p class="hint warn" id="dupHint" aria-live="polite"></p>
       <div id="places" class="chips" role="group" aria-label="ที่ชาร์จบ่อย"></div>
       <div class="two">
         <label>ค่าย<input name="provider" list="providers" autocomplete="off" placeholder="เช่น EA Anywhere"></label>
         <label>สถานี<input name="station" list="stations" autocomplete="off" placeholder="ไม่ใส่ก็ได้"></label>
       </div>
-      <div class="two">
-        <label>ค่าใช้จ่าย (บาท)<input name="cost" inputmode="decimal" autocomplete="off"></label>
-        <label>พลังงาน (kWh)<input name="kwh" inputmode="decimal" autocomplete="off"></label>
-      </div>
-      <p class="hint" id="rateHint" aria-live="polite"></p>
       <label>เลขไมล์ (กม.)<input name="odo" inputmode="numeric" autocomplete="off"></label>
       <p class="hint" id="odoHint" aria-live="polite"></p>
-      <div class="two">
-        <label>แบตก่อนชาร์จ (%)<input name="socBefore" inputmode="numeric" autocomplete="off"></label>
-        <label>แบตหลังชาร์จ (%)<input name="socAfter" inputmode="numeric" autocomplete="off"></label>
-      </div>
       <label>วันและเวลา<input name="date" type="datetime-local" required></label>
-      <label>หมายเหตุ<input name="note" autocomplete="off"></label>
-      <div class="receipt">
-        <label class="btn">แนบรูปใบเสร็จ<input id="receiptInput" type="file" accept="image/*" class="sr"></label>
-        <button type="button" class="link danger" id="receiptRemove" data-act="removeReceipt" hidden>เอารูปออก</button>
-        <img id="receiptImg" alt="ใบเสร็จที่แนบ" hidden>
-      </div>
+      <details id="more"><summary>ใส่ % แบตและหมายเหตุ</summary><div class="stack">
+        <div class="two">
+          <label>แบตก่อนชาร์จ (%)<input name="socBefore" inputmode="numeric" autocomplete="off"></label>
+          <label>แบตหลังชาร์จ (%)<input name="socAfter" inputmode="numeric" autocomplete="off"></label>
+        </div>
+        <label>หมายเหตุ<input name="note" autocomplete="off"></label></div></details>
       <p class="error" id="chargeError" role="alert"></p>
     </div>
-    <footer><button type="button" class="link danger" id="deleteCharge" data-act="deleteCharge">ลบรายการนี้</button><button class="primary">บันทึก</button></footer>
+    <footer><button type="button" class="link danger" id="deleteCharge" data-act="deleteCharge">ลบรายการนี้</button><button class="primary" id="saveCharge">บันทึก</button></footer>
   </form>
   <datalist id="providers"></datalist><datalist id="stations"></datalist>
 </dialog>
@@ -110,6 +115,7 @@
 <div id="toast" role="status"></div>
 <div id="tip" aria-hidden="true"></div>
 <script src="core.js"></script>
+<script src="ocr.js"></script>
 <script src="db.js"></script>
 <script src="app.js"></script>
 </body>

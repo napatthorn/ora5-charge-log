@@ -232,6 +232,180 @@
     return { charges, maint, receipts, visits, photos, skipped: d.charges.length - charges.length + rawVisits.length - visits.length };
   }
 
+  // ---------- อ่านใบเสร็จ ----------
+  const PROVIDER_PATTERNS = [
+    [/\bMEA\b|การไฟฟ้านครหลวง/i, 'MEA EV'], [/\bPEA\b|volta\b|การไฟฟ้าส่วนภูมิภาค/i, 'PEA VOLTA'],
+    [/\bEA\b|energy\s*absolute/i, 'EA Anywhere'], [/spark\s*ev|\bspark\b|\bSPK[A-Z]{3}/i, 'Spark EV'], [/i-?\s?green/i, 'iGreen+'],
+    [/plu[zs]\b/i, 'EV Station PluZ'], [/elex\s?a|by\s?egat|referral\s*payment/i, 'Elexa'], [/\bsharge\b/i, 'SHARGE'],
+  ];
+  const MONTHS = [['ม\\.?\\s?ค', 'มกราคม', 'jan'], ['ก\\.?\\s?พ', 'กุมภาพันธ์', 'feb'], ['มี\\.?\\s?ค', 'มีนาคม', 'mar'], ['เม\\.?\\s?ย', 'เมษายน', 'apr'],
+    ['พ\\.?\\s?ค', 'พฤษภาคม', 'may'], ['มิ\\.?\\s?ย', 'มิถุนายน', 'jun'], ['ก\\.?\\s?ค', 'กรกฎาคม', 'jul'], ['ส\\.?\\s?ค', 'สิงหาคม', 'aug'],
+    ['ก\\.?\\s?ย', 'กันยายน', 'sep'], ['ต\\.?\\s?ค', 'ตุลาคม', 'oct'], ['พ\\.?\\s?ย', 'พฤศจิกายน', 'nov'], ['ธ\\.?\\s?ค', 'ธันวาคม', 'dec']]
+    .map(([a, b, c]) => '(?:' + b + '|' + c + '[a-z]*|' + a + ')');
+  const ANY_MONTH = '(' + MONTHS.join('|') + ')';
+  // ท้ายตัวเลขต้องจบจริง ไม่งั้น regex จะถอยไปหยิบแค่ท่อนหน้าของเลข
+  const NUM = '(?:\\d{1,3}(?:,\\d{3})+(?:\\.\\d+)?|\\d+(?:\\.\\d+)?)(?![\\d]|[.,]\\d)';
+
+  function cleanOcr(text) {
+    return String(text)
+      .replace(/[๐-๙]/g, (d) => String(d.charCodeAt(0) - 0x0e50))
+      .replace(/\u0e4d([\u0e48-\u0e4b]?)\u0e32/g, '$1\u0e33')
+      .replace(/([\u0e48-\u0e4b])[\u0e48-\u0e4b]\u0e32/g, '$1\u0e33') // "น้้า" ที่ควรเป็น "น้ำ"
+      .split(/\r?\n/).map((l) => l.replace(/\s+/g, ' ').trim()).filter(Boolean);
+  }
+  const fullYear = (y) => (y >= 2400 ? y - 543 : y >= 100 ? y : y >= 60 ? y + 2500 - 543 : y + 2000);
+  function validDay(y, m, d, today) {
+    const t = new Date(Date.UTC(y, m - 1, d));
+    if (y < 2015 || t.getUTCMonth() !== m - 1 || t.getUTCDate() !== d) return null;
+    const s = t.toISOString().slice(0, 10);
+    return today && s > today ? null : s; // ใบเสร็จไม่ควรอยู่ในอนาคต
+  }
+  function findDay(line, today) {
+    let m;
+    if ((m = line.match(/(?<!\d)(2[05]\d\d)[-\/.](\d{1,2})[-\/.](\d{1,2})(?!\d)/))) return { day: validDay(fullYear(+m[1]), +m[2], +m[3], today), end: m.index + m[0].length };
+    if ((m = line.match(/(?<!\d)(\d{1,2})[-\/.](\d{1,2})[-\/.](\d{4}|\d{2})(?!\d)/))) return { day: validDay(fullYear(+m[3]), +m[2], +m[1], today), end: m.index + m[0].length };
+    const mon = (s) => MONTHS.findIndex((p) => new RegExp('^' + p + '$', 'i').test(s)) + 1;
+    if ((m = line.match(new RegExp('(?<!\\d)(\\d{1,2})\\s*' + ANY_MONTH + '\\.?,?\\s*(\\d{4}|\\d{2})(?!\\d)', 'i')))) return { day: validDay(fullYear(+m[3]), mon(m[2]), +m[1], today), end: m.index + m[0].length };
+    if ((m = line.match(new RegExp(ANY_MONTH + '\\.?\\s*(\\d{1,2}),?\\s+(\\d{4})(?!\\d)', 'i')))) return { day: validDay(fullYear(+m[3]), mon(m[1]), +m[2], today), end: m.index + m[0].length };
+    return null;
+  }
+  function findTime(s) {
+    const m = s.match(/(?<![\d:])([01]?\d|2[0-3]):([0-5]\d)(?::[0-5]\d)?(?![\d:])\s*([ap]m)?/i) || s.match(/(?<![\d.])([01]?\d|2[0-3])\.([0-5]\d)()\s*น/);
+    if (!m) return null;
+    let h = +m[1];
+    if (/pm/i.test(m[3] || '') && h < 12) h += 12;
+    if (/am/i.test(m[3] || '') && h === 12) h = 0;
+    return String(h).padStart(2, '0') + ':' + m[2];
+  }
+
+  function editDistance(a, b) {
+    let prev = Array.from({ length: b.length + 1 }, (_, i) => i);
+    for (let i = 1; i <= a.length; i++) {
+      const cur = [i];
+      for (let j = 1; j <= b.length; j++) cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+      prev = cur;
+    }
+    return prev[b.length];
+  }
+  // ชื่อที่อ่านเพี้ยนไม่เกิน 2 ตัว ให้ใช้ชื่อที่เคยบันทึก แต่เลขสาขาต้องตรงกัน
+  function nearestStation(name, charges) {
+    const flat = (s) => s.replace(/\s/g, '').toLowerCase(), digits = (s) => s.replace(/\D/g, ''), n = flat(name);
+    if (n.length < 8) return name;
+    const near = [...new Set(charges.map((c) => c.station).filter(Boolean))].filter((s) => digits(s) === digits(name))
+      .map((s) => [editDistance(n, flat(s)), s]).filter((x) => x[0] <= 2).sort((a, b) => a[0] - b[0])[0];
+    return near ? near[1] : name;
+  }
+
+  // แยกข้อมูลจากข้อความใบเสร็จ คืนเฉพาะสิ่งที่เจอ ผู้ใช้ต้องตรวจก่อนบันทึกเสมอ
+  function parseReceipt(text, { today, charges = [] } = {}) {
+    const lines = cleanOcr(text), out = {};
+    const tight = lines.map((l) => l.replace(/\s/g, '').toLowerCase());
+    const val = (s) => Number(s.replace(/,/g, ''));
+    // บรรทัดถัดไปที่เป็นตัวเลขล้วน (ใบเสร็จที่วางค่าไว้ใต้ป้ายชื่อ)
+    const numberBelow = (i) => {
+      const m = (lines[i + 1] || '').match(new RegExp('^(?:฿|B|THB)?\\s*(' + NUM + ')\\s*(?:บาท|THB|Baht|฿|kWh|หน่วย)?$', 'i'));
+      return m ? m[1] : null;
+    };
+    const RATE = /ต่อหน่วย|ต่อkwh|perkwh|perunit|\/kwh|\/หน่วย|ราคาต่อ|อัตรา|\brate|unitprice/;
+
+    // พลังงาน
+    const ENERGY = /พลังงาน|energy|kwh|ปริมาณไฟ|หน่วยไฟ/;
+    const kwhs = [];
+    lines.forEach((l, i) => {
+      const labelled = /พลังงาน|energy|ปริมาณไฟ/.test(tight[i]) ? 1 : 0;
+      for (const m of l.matchAll(new RegExp('(' + NUM + ')\\s*(?:k\\s?w\\.?\\s?h|หน่วย)', 'gi'))) kwhs.push([2 + labelled, val(m[1])]);
+      if (ENERGY.test(tight[i]) && !RATE.test(tight[i])) {
+        const same = l.match(new RegExp('(?:kWh|พลังงาน[^\\d]*|energy[^\\d]*)\\)?\\s*:?\\s*(' + NUM + ')(?!\\s*(?:บาท|THB|%))', 'i'));
+        const s = same ? same[1] : numberBelow(i);
+        if (s) kwhs.push([1 + labelled, val(s)]);
+      }
+    });
+    const k = kwhs.filter((x) => x[1] > 0 && x[1] <= 200).sort((a, b) => b[0] - a[0] || b[1] - a[1])[0];
+    if (k) out.kwh = k[1];
+
+    // ยอดเงิน ให้คะแนนตามป้ายชื่อ ยอดสุทธิมาก่อนยอดรวม แล้วค่อยเป็นตัวเลขที่มีหน่วยบาท
+    const STRONG = /ยอดชำระ|สุทธิ|ทั้งสิ้น|ที่ชำระ|ชำระแล้ว|grandtotal|nettotal|netamount|totalamount|totalpaid|amountpaid|totalprice|totalcost/;
+    const WEAK = /ยอดรวม|รวมเงิน|จำนวนเงิน|ค่าชาร์จ|ค่าบริการ|ค่าใช้จ่าย|ค่าไฟ|total|amount|payment|cost/;
+    const SKIP = /ส่วนลด|discount|ก่อน|before|without|excl|credit|topup|referral|reference|refno|หมายเลข|co2|coupon|sub-?total|คงเหลือ|balance|พลังงาน|energy|เวลา|time|duration|เลขที่|point|คะแนน/;
+    const money = [];
+    lines.forEach((l, i) => {
+      const t = tight[i];
+      const taxLine = /vat|ภาษี|\btax/.test(t) && !/รวมภาษี|รวมvat|incl/.test(t);
+      if (SKIP.test(t) || taxLine || RATE.test(t)) return;
+      const nums = [...l.matchAll(new RegExp('(?<![\\d.,:\\/-])(' + NUM + ')(?![\\d:\\/-])(?!\\s*(?:k\\s?w|หน่วย|%|นาที|min|ชม|hr))', 'gi'))].map((m) => m[1]);
+      const score = STRONG.test(t) ? 3 : WEAK.test(t) ? 2 : 0;
+      if (score) {
+        const s = nums.length ? nums[nums.length - 1] : numberBelow(i);
+        if (s) money.push([score, s]);
+      }
+      for (const m of l.matchAll(new RegExp('(?:(?:฿|\\bB|THB)\\s*(' + NUM + ')|(' + NUM + ')\\s*(?:บาท|THB|Baht|฿))(?!\\s*(?:\\/|ต่อ|per))', 'gi'))) money.push([1, m[1] || m[2]]);
+    });
+    // ยอดที่มีแค่หน่วยบาทแต่ไม่มีป้าย เชื่อได้เมื่อเจอ kWh ด้วย ไม่งั้นอาจเป็นยอดเงินคงเหลือ
+    const best = money.map(([s, n]) => [s, val(n), n]).filter((x) => x[1] > 0 && x[1] < 20000 && (x[0] > 1 || out.kwh)).sort((a, b) => b[0] - a[0] || b[1] - a[1])[0];
+    if (best) {
+      out.cost = best[1];
+      // ตัวอ่านมักเห็น ฿ เป็นเลข 8 ถ้าราคาต่อหน่วยเพี้ยนไปมากและตัดออกแล้วสมเหตุผล ให้ตัด
+      if (out.kwh && out.cost / out.kwh > 30 && /^8\d/.test(best[2])) {
+        const cut = val(best[2].slice(1));
+        if (cut / out.kwh >= 2 && cut / out.kwh <= 30) out.cost = cut;
+      }
+      out.cost = Math.round((out.cost + 1e-9) * 100) / 100;
+    }
+
+    // วันเวลา ใช้เวลาเริ่มชาร์จถ้ามี
+    const days = lines.map((l, i) => ({ i, l, f: findDay(l, today) })).filter((x) => x.f && x.f.day);
+    const d = days.find((x) => /เริ่ม|start|begin/.test(tight[x.i]) || /เริ่ม|start|begin/.test(tight[x.i - 1] || '')) || days[0];
+    if (d) {
+      out.day = d.f.day;
+      const startLine = lines.findIndex((l, i) => /เริ่ม|start/.test(tight[i]) && findTime(l));
+      const time = findTime(d.l.slice(d.f.end)) || (startLine >= 0 && findTime(lines[startLine])) || (/^(?:เวลา|time)?\s*:?\s*\d{1,2}[:.]\d\d/i.test(lines[d.i + 1] || '') && findTime(lines[d.i + 1]));
+      if (time) out.time = time;
+    }
+
+    // แบตก่อน–หลัง แบบช่วง เช่น 20% → 80% หรือแยกบรรทัดที่มีป้ายชื่อ
+    const all = lines.join('\n');
+    const soc = all.match(/(?<![\d.])(\d{1,3})\s*%[^\d\n]{1,6}(\d{1,3})\s*%/);
+    if (soc && +soc[1] < +soc[2] && +soc[2] <= 100) { out.socBefore = +soc[1]; out.socAfter = +soc[2]; }
+    else {
+      const pct = (re) => {
+        const i = tight.findIndex((t) => /แบต|battery|soc/.test(t) && re.test(t) && /(?<![\d.])\d{1,3}%/.test(t));
+        return i < 0 ? null : +tight[i].match(/(?<![\d.])(\d{1,3})%/)[1];
+      };
+      const a = pct(/ก่อน|เริ่ม|start|before|initial/), b = pct(/สิ้นสุด|หลัง|end|after|final/);
+      if (a !== null && a <= 100) out.socBefore = a;
+      if (b !== null && b <= 100 && b >= (a ?? 0)) out.socAfter = b;
+    }
+
+    // ค่ายและสถานี เทียบกับที่เคยบันทึกก่อน
+    const flat = tight.join('\n');
+    const known = charges.filter((c) => c.station && c.station.length >= 3 && flat.includes(c.station.replace(/\s/g, '').toLowerCase())).sort((a, b) => b.station.length - a.station.length);
+    const hit = PROVIDER_PATTERNS.map(([re, name]) => ({ name, at: all.search(re) })).filter((x) => x.at >= 0).sort((a, b) => a.at - b.at)[0];
+    const used = charges.find((c) => c.provider && c.provider.length >= 3 && flat.includes(c.provider.replace(/\s/g, '').toLowerCase()));
+    const provider = hit ? hit.name : used ? used.provider : known[0]?.provider;
+    if (provider) out.provider = provider;
+    const st = known.find((c) => !provider || c.provider === provider);
+    if (st) out.station = st.station;
+    else {
+      const okName = (s) => s.length >= 2 && s.length <= 80 && /[A-Za-zก-ฮ]{2}/.test(s);
+      const LABEL = /^(?:start|end|kwh|charg|payment|total|energy|date|time|วัน|เวลา|เริ่ม|สิ้นสุด|พลังงาน|หน่วย|ยอด|ราคา|ค่า|แบต|หัวชาร์จ|ตู้|รหัส|หมายเลข)/i;
+      for (let i = 0; i < lines.length; i++) {
+        const m = lines[i].match(/^(?:ชื่อ\s?)?(?:สถานี(?:\s?ชาร์จ)?|(?:charging\s)?station(?:\s?name)?|location|สถานที่)(?:\s*:\s*|\s+|$)(.*)$/i);
+        if (!m) continue;
+        let name = m[1].trim(), next = lines[i + 1] || '';
+        if (!name) name = next;
+        // ชื่อยาวที่ตัดลงบรรทัดถัดไป: บรรทัดนั้นเป็นไทยล้วนกับเลขสาขา ไม่ใช่ป้ายชื่ออื่น
+        else if (/^[ก-๛][ก-๛\s.()]*\d{0,3}$/.test(next) && next.length <= 40 && !LABEL.test(next)) name += ' ' + next;
+        if (okName(name)) { out.station = name; break; }
+      }
+      if (!out.station) {
+        const line = lines.find((l) => /^(?:สถานีบริการ|ปั๊ม)/.test(l) && okName(l)) || lines.find((l) => /^(?:ต\.|ตำบล|แขวง).*(?:อ\.|อำเภอ|เขต|จ\.|จังหวัด)/.test(l) && okName(l));
+        if (line) out.station = line;
+      }
+      if (out.station) out.station = nearestStation(out.station, charges);
+    }
+    return out;
+  }
+
   function niceTicks(max) {
     if (!(max > 0)) return [0, 1];
     const raw = max / 4, mag = 10 ** Math.floor(Math.log10(raw));
@@ -241,5 +415,5 @@
     return out;
   }
 
-  return { has, monthOf, byDate, isPending, parseNum, shiftMonth, summarize, distanceStats, monthlySeries, rankBy, frequentPlaces, currentOdo, odoConflict, addMonths, maintStatus, toCSV, parseBackup, KINDS, lastDay, nightsOf, visitOrder, trips, landmarks, visitsCSV, niceTicks };
+  return { has, monthOf, byDate, isPending, parseNum, shiftMonth, summarize, distanceStats, monthlySeries, rankBy, frequentPlaces, currentOdo, odoConflict, addMonths, maintStatus, toCSV, parseBackup, KINDS, lastDay, nightsOf, visitOrder, trips, landmarks, visitsCSV, parseReceipt, niceTicks };
 });

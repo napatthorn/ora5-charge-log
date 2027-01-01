@@ -124,3 +124,48 @@ test('ไฟล์สำรองเก็บการเดินทางค�
   assert.equal(b.visits[0].photoCount, 1);
   assert.equal(b.skipped, 1);
 });
+
+const R = (t, charges) => C.parseReceipt(t, { today: '2027-01-01', charges });
+
+test('ใบเสร็จไทย: เลือกยอดสุทธิ ไม่ใช่ VAT หรือราคาต่อหน่วย', () => {
+  const r = R('EA Anywhere\nสถานี ปตท. บางนา\nวันที่ 15/12/2569 14:32\nพลังงานที่ชาร์จ 32.65 kWh\nราคาต่อหน่วย 7.50 บาท/kWh\nราคาก่อน VAT 228.86 บาท\nVAT 7% 16.02 บาท\nยอดชําระทั้งสิ้น 244.88 บาท');
+  assert.deepEqual(r, { kwh: 32.65, cost: 244.88, day: '2026-12-15', time: '14:32', provider: 'EA Anywhere', station: 'ปตท. บางนา' });
+});
+test('ใบเสร็จอังกฤษ: MEA ไม่ถูกมองเป็น EA และใช้เวลาเริ่ม', () => {
+  const r = R('MEA EV\nEnd time 02 Dec 2026 09:58\nStart time 02 Dec 2026 09:15\nTotal Energy 28.40 kWh\nSOC 22% - 74%\nPrice per kWh 7.20 THB\nTotal amount THB 204.48');
+  assert.deepEqual([r.provider, r.time, r.kwh, r.cost, r.socBefore, r.socAfter], ['MEA EV', '09:15', 28.4, 204.48, 22, 74]);
+});
+test('ค่าอยู่ใต้ป้าย และเลข ฿ ที่ถูกอ่านเป็น 8', () => {
+  const r = R('จำนวนเงินที่ชำระ\n189.00 บาท\nพลังงานไฟฟ้า (kWh)\n27.000\nเลขที่รายการ 20261209004512');
+  assert.deepEqual([r.cost, r.kwh, r.day], [189, 27, undefined]);
+  assert.equal(R('พลังงาน 41.2 kWh\nยอดชำระ 8312.50').cost, 312.5);
+});
+test('วันที่: ปีไทยย่อ เดือนไทย และไม่รับวันในอนาคตหรือวันที่ไม่มีจริง', () => {
+  assert.equal(R('3 ธ.ค. 69 18.05 น.').day, '2026-12-03');
+  assert.equal(R('3 ธ.ค. 69 18.05 น.').time, '18:05');
+  assert.equal(R('5 มิ.ย. 2569').day, '2026-06-05');
+  assert.equal(R('31/02/2026').day, undefined);
+  assert.equal(R('01/05/2027').day, undefined);
+});
+test('จำสถานีที่เคยใช้ และข้อความที่ไม่ใช่ใบเสร็จไม่ได้ค่ามั่ว', () => {
+  const r = R('ปั๊ม ปตท พระราม 9 สาขา 2', [ch('2026-12-01', { provider: 'เจ้าใหม่', station: 'พระราม 9' })]);
+  assert.deepEqual([r.provider, r.station], ['เจ้าใหม่', 'พระราม 9']);
+  assert.deepEqual(R('สวัสดีปีใหม่ 2570'), {});
+});
+
+// รูปแบบข้อความถอดจากใบเสร็จจริง แต่เปลี่ยนตัวเลข วันที่ และสถานที่แล้ว
+test('EleXA: หักส่วนลดแล้ว ไม่หยิบเลขอ้างอิง และต่อชื่อสถานีสองบรรทัด', () => {
+  const t = '๑เอมค\nReferral Payment   10301690101000001\nno.\nCharging Station   สถานีบริการน้้ามัน PT\nตัวอย่าภง 3\nStart Charging   05 Nov 2026 08:10\nEnd Charging   05 Nov 2026 08:30\nKWh   20.5000 kWh\nCharging price   153.75 baht\nPayment Method   My Credit\nTotal   103.75 baht';
+  const a = R(t);
+  assert.deepEqual([a.provider, a.cost, a.kwh, a.day, a.time, a.station], ['Elexa', 103.75, 20.5, '2026-11-05', '08:10', 'สถานีบริการน้ำมัน PT ตัวอย่าภง 3']);
+  const old = (s) => [ch('2026-10-01', { provider: 'Elexa', station: s })];
+  assert.equal(R(t, old('สถานีบริการน้ำมัน PT ตัวอย่าง 3')).station, 'สถานีบริการน้ำมัน PT ตัวอย่าง 3');
+  assert.match(R(t, old('สถานีบริการน้ำมัน PT ตัวอย่าง 7')).station, /3$/);
+});
+test('PEA: แบตแยกบรรทัด ปัดเศษสตางค์ และไม่ใช้ราคาต่อหน่วย', () => {
+  const r = R('รหัสหัวชาร์จ : T00\n00:30:00  20.123 kWh @8118.726\nเวลาในการชาร์จ หน่วยที่ได้รับ ค่าบริการ\nวันเวลาเริ่มการชาร์จ 2026-11-02 10:20:50\nวันเวลาสิ้นสุดการชาร์จ 2026-11-02 10:50:01\nแบตเตอรี่ก่อนชาร์จ 40%\nแบตเตอรี่สิ้นสุดชาธ์จ 75%\nกําลังไฟฟ้า 50 kW\nวิธีการสั่งชาร์จ VOLTA Mobile app\nอัตราค่าใช้บริการ 5.9 บาท/หน่วย\nPeak 0 หน่วย 0บาท\nOff-Peak 20.123 หน่วย 118.726 บาท');
+  assert.deepEqual(r, { kwh: 20.123, cost: 118.73, day: '2026-11-02', time: '10:20', socBefore: 40, socAfter: 75, provider: 'PEA VOLTA' });
+});
+test('หน้าโปรไฟล์ที่มียอดเครดิตไม่ถูกมองเป็นใบเสร็จ', () => {
+  assert.deepEqual(R('Total Green Charged 0.0000 KWH\nReduce CO, 38.3897 KgCO,\n: 100.24 baht\nMy Credit\nTop Up'), {});
+});

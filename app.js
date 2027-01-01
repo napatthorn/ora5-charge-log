@@ -54,12 +54,15 @@
     return S.maint.map((m) => ({ m, st: Core.maintStatus(m, odo, today()) })).sort((a, b) => order[a.st.state] - order[b.st.state]);
   }
 
-  const emptyState = () => `<div class="card empty"><div class="stack">
+  // iOS แยกที่เก็บข้อมูลของ Safari กับแอปบนหน้าจอโฮม เตือนก่อนที่จะกรอกผิดที่
+  const installNotice = () => navigator.standalone === false
+    ? '<div class="notice">เพิ่มแอปไปยังหน้าจอโฮมก่อนเริ่มกรอก: กดปุ่มแชร์ของ Safari แล้วเลือก "เพิ่มไปยังหน้าจอโฮม" ข้อมูลที่กรอกใน Safari จะไม่ตามไปในแอป</div>' : '';
+  const emptyState = () => `<div class="stack">${installNotice()}<div class="card empty"><div class="stack">
     <h1>ยังไม่มีประวัติการชาร์จ</h1>
-    <p class="muted">บันทึกครั้งแรกได้เลย ใส่เท่าที่มีก่อนก็ได้ หรือแนบรูปใบเสร็จไว้แล้วค่อยกลับมากรอก</p>
+    <p class="muted">เลือกรูปใบเสร็จหรือภาพหน้าจอจากแอปชาร์จ แล้วแอปจะอ่านและกรอกให้ หรือจะพิมพ์เองก็ได้</p>
     <button class="primary" data-act="new">บันทึกการชาร์จ</button>
     <button class="link" data-act="demo">ดูหน้าตาด้วยข้อมูลตัวอย่าง</button>
-    <button class="link" data-tab="data">นำเข้าไฟล์สำรอง</button></div></div>`;
+    <button class="link" data-tab="data">นำเข้าไฟล์สำรอง</button></div></div></div>`;
 
   function viewHome() {
     if (!S.charges.length) return emptyState();
@@ -71,14 +74,14 @@
     const alerts = maintRows().filter((x) => x.st.state === 'due' || x.st.state === 'soon');
     const perKm = d && d.perKm !== null ? num(d.perKm) : '–';
     const kmNote = !d ? 'ต้องมีเลขไมล์อย่างน้อย 2 ครั้ง' : d.perKm === null ? `รอค่าใช้จ่าย ${d.missingCost} ครั้ง` : `จาก ${fmt(d.km)} กม.`;
-    return `<div class="stack">${demoNotice()}
+    return `<div class="stack">${installNotice()}${demoNotice()}
       ${alerts.length ? `<div class="notice row"><span>${alerts.map((a) => `${esc(a.m.name)}: ${leftText(a.st)}`).join('<br>')}</span><button class="link" data-tab="care">ดูรายการ</button></div>` : ''}
+      <section class="card hero">
       <div class="monthbar">
         <button data-act="prevMonth" aria-label="เดือนก่อนหน้า">‹</button>
         <h1>${monthLong(S.month)}</h1>
         <button data-act="nextMonth" aria-label="เดือนถัดไป" ${S.month >= today().slice(0, 7) ? 'disabled' : ''}>›</button>
       </div>
-      <section class="card hero">
         <div><p class="muted">${S.month === today().slice(0, 7) ? "ค่าชาร์จเดือนนี้" : "ค่าชาร์จทั้งเดือน"}</p>
           <p class="big">${fmt(s.cost)} <small>บาท</small></p>
           <p class="muted">${s.count} ครั้ง${prev.count ? ` · ${monthShort(prevM)} ทั้งเดือน ${fmt(prev.cost)} บาท` : ''}</p>
@@ -158,9 +161,9 @@
     const title = [c.provider, c.station].filter(Boolean).join(' · ') || 'ยังไม่ระบุที่ชาร์จ';
     const meta = [dayLabel(c.date) + ' ' + c.date.slice(11), has(c.kwh) && num(c.kwh) + ' kWh',
       has(c.socBefore) && has(c.socAfter) && `${num(c.socBefore)}→${num(c.socAfter)}%`, has(c.odo) && num(c.odo) + ' กม.', c.hasReceipt && 'มีรูป'].filter(Boolean).join(' · ');
-    return `<li><button class="entry" data-act="edit" data-id="${esc(c.id)}"><span>${esc(title)}</span>
-      <span class="amt">${has(c.cost) ? num(c.cost) + ' บาท' : ''} ${pend ? '<span class="tag">กรอกต่อ</span>' : ''}</span>
-      <span class="muted">${esc(meta)}</span><span class="muted">${!pend && c.kwh > 0 ? fmt(c.cost / c.kwh, 2) + ' /kWh' : ''}</span></button></li>`;
+    return `<li><button class="entry charge" data-act="edit" data-id="${esc(c.id)}"><span class="av" aria-hidden="true">${esc((c.provider || '?').replace(/^ชาร์จที่/, '').slice(0, 2))}</span><span class="title">${esc(title)}</span>
+      <span class="amt">${has(c.cost) ? fmt(c.cost, Number.isInteger(c.cost) ? 0 : 2) + ' บาท' : ''} ${pend ? '<span class="tag">กรอกต่อ</span>' : ''}</span>
+      <span class="muted">${esc(meta)}${c.socAfter > c.socBefore && has(c.socBefore) ? `<span class="soc"><i style="left:${c.socBefore}%;width:${c.socAfter - c.socBefore}%"></i></span>` : ''}</span><span class="muted">${!pend && c.kwh > 0 ? fmt(c.cost / c.kwh, 2) + ' /kWh' : ''}</span></button></li>`;
   }
   function viewList() {
     if (!S.charges.length) return emptyState();
@@ -293,7 +296,12 @@
     f.reset();
     editing = c || null;
     receipt = undefined;
-    $('#chargeTitle').textContent = c ? 'แก้ไขการชาร์จ' : 'บันทึกการชาร์จ';
+    scanId++;
+    touched.clear();
+    f.querySelectorAll('.filled').forEach((x) => x.classList.remove('filled'));
+    setScan('');
+    $('#more').open = !!c && (has(c.socBefore) || has(c.socAfter) || !!c.note);
+    showQueue();
     $('#deleteCharge').hidden = !c;
     $('#chargeError').textContent = '';
     $('#receiptInput').value = '';
@@ -312,9 +320,69 @@
     }
   }
   function showReceipt(src) {
-    $('#receiptImg').hidden = $('#receiptRemove').hidden = !src;
+    $('#receiptZoom').hidden = $('#receiptRemove').hidden = !src;
+    $('#receiptZoom').classList.remove('full');
+    $('#scanLabel').textContent = src ? 'เปลี่ยนรูปใบเสร็จ' : 'อ่านจากรูปใบเสร็จ';
     if (src) $('#receiptImg').src = src; else $('#receiptImg').removeAttribute('src');
   }
+  // ---------- อ่านใบเสร็จ ----------
+  let scanId = 0; // เปลี่ยนเมื่อเปิดฟอร์มใหม่หรือเลือกรูปใหม่ ผลของรอบเก่าจะถูกทิ้ง
+  const touched = new Set(); // ช่องที่ผู้ใช้แก้เอง ห้ามเขียนทับ
+  const SCAN_LABEL = { cost: 'ค่าใช้จ่าย', kwh: 'พลังงาน', provider: 'ค่าย', station: 'สถานี', date: 'วันที่', socBefore: '% แบต' };
+  function setScan(msg, progress) {
+    $('#scanStatus').textContent = msg;
+    const p = $('#scanProgress');
+    p.hidden = progress === undefined;
+    if (progress > 0) p.value = progress; else p.removeAttribute('value');
+  }
+  let queue = []; // ใบเสร็จที่เลือกมาพร้อมกันและรอตรวจทีละใบ
+  async function takeReceipt(file) {
+    const id = ++scanId;
+    setScan('กำลังเปิดรูป', 0);
+    try {
+      const [src, sharp] = [await shrink(file), await shrink(file, 2400)];
+      if (id !== scanId) return;
+      receipt = src;
+      showReceipt(src);
+      await scanReceipt(sharp);
+    } catch (e) { if (id === scanId) setScan(e.message); }
+  }
+  function showQueue() {
+    $('#chargeTitle').textContent = editing ? 'แก้ไขการชาร์จ' : queue.length ? `บันทึกการชาร์จ (รออีก ${queue.length} ใบ)` : 'บันทึกการชาร์จ';
+    $('#saveCharge').textContent = queue.length ? 'บันทึก แล้วดูใบถัดไป' : 'บันทึก';
+  }
+  async function scanReceipt(src) {
+    const id = ++scanId;
+    setScan('กำลังเตรียมตัวอ่าน ครั้งแรกอาจใช้เวลาสักครู่', 0);
+    try {
+      const text = await OCR.read(src, (p) => { if (id === scanId && p !== null) setScan('กำลังอ่านใบเสร็จ', p); });
+      if (id === scanId) fillFrom(text);
+    } catch (e) {
+      console.error(e);
+      if (id === scanId) setScan(`${e?.message || 'อ่านรูปไม่สำเร็จ'} แนบรูปไว้ให้แล้ว กรอกเองได้เลย`);
+    }
+  }
+  function fillFrom(text) {
+    const r = Core.parseReceipt(text, { today: today(), charges: S.charges });
+    const e = $('#chargeForm').elements;
+    if (r.day) r.date = r.day + 'T' + (r.time || e.date.value.slice(11, 16) || '12:00');
+    const got = [];
+    for (const k of ['cost', 'kwh', 'provider', 'station', 'date', 'socBefore', 'socAfter']) {
+      const el = e[k];
+      if (el.classList.contains('filled')) { el.classList.remove('filled'); if (k !== 'date') el.value = ''; }
+      if (!has(r[k]) || touched.has(k) || (editing && el.value)) continue;
+      el.value = r[k];
+      el.classList.add('filled');
+      if (SCAN_LABEL[k]) got.push(SCAN_LABEL[k]);
+    }
+    if (has(r.socBefore)) $('#more').open = true;
+    const miss = ['cost', 'kwh'].filter((k) => !e[k].value).map((k) => SCAN_LABEL[k]);
+    if (!r.day && !touched.has('date') && !editing) miss.push('วันที่');
+    setScan(got.length ? `อ่านได้: ${got.join(', ')} ตรวจเทียบกับรูปก่อนบันทึก${miss.length ? `\nไม่เจอ: ${miss.join(', ')} ช่วยใส่เอง` : ''}`
+      : 'หาข้อมูลในใบเสร็จไม่เจอ ลองรูปที่ชัดและตรงกว่านี้ หรือกรอกเอง');
+    hints();
+  }
+
   function readCharge() {
     const e = $('#chargeForm').elements;
     const o = { date: e.date.value.slice(0, 16), provider: e.provider.value.trim(), station: e.station.value.trim(), note: e.note.value.trim() };
@@ -332,6 +400,8 @@
     } else if (!has(o.kwh) && o.socAfter > o.socBefore && has(o.socBefore)) {
       h.textContent = `จาก % แบต น่าจะเข้าแบตราว ${fmt((o.socAfter - o.socBefore) / 100 * BATTERY_KWH, 1)} kWh (ตู้มักคิดมากกว่านี้เล็กน้อย)`;
     }
+    const dup = has(o.cost) && S.charges.find((c) => c.id !== editing?.id && c.cost === o.cost && c.date.slice(0, 10) === o.date.slice(0, 10));
+    $('#dupHint').textContent = dup ? 'มีรายการวันเดียวกันยอดเท่ากันอยู่แล้ว อาจบันทึกซ้ำ' : '';
     const bad = Core.odoConflict(S.charges, { ...o, id: editing?.id });
     if (bad) {
       g.textContent = bad.kind === 'low' ? `น้อยกว่าครั้งก่อนหน้า (${fmt(bad.km)} กม.)` : `มากกว่าครั้งถัดไป (${fmt(bad.km)} กม.)`;
@@ -348,7 +418,7 @@
   function numError(form, obj) {
     for (const k in NUM_LABEL) {
       const el = form.elements[k];
-      if (el && el.value.trim() && !(obj[k] >= 0 && has(obj[k]))) { el.focus(); return `${NUM_LABEL[k]}ต้องเป็นตัวเลขไม่ติดลบ`; }
+      if (el && el.value.trim() && !(obj[k] >= 0 && has(obj[k]))) { const box = el.closest('details'); if (box) box.open = true; el.focus(); return `${NUM_LABEL[k]}ต้องเป็นตัวเลขไม่ติดลบ`; }
     }
     return '';
   }
@@ -375,6 +445,8 @@
     S.month = Core.monthOf(c) > today().slice(0, 7) ? S.month : Core.monthOf(c);
     $('#chargeDlg').close();
     await reload();
+    const next = queue.shift();
+    if (next) { await openCharge(); takeReceipt(next); }
     toast(Core.isPending(c) ? 'บันทึกแล้ว ค่อยกลับมากรอกที่เหลือได้' : 'บันทึกแล้ว');
     navigator.storage?.persist?.().catch(() => {});
   }
@@ -385,7 +457,7 @@
     try {
       const img = new Image();
       img.src = url;
-      await img.decode().catch(() => { throw new Error('เปิดรูปนี้ไม่ได้'); });
+      await new Promise((ok, no) => { img.onload = ok; img.onerror = () => no(new Error('เปิดรูปนี้ไม่ได้')); });
       const k = Math.min(1, size / Math.max(img.naturalWidth, img.naturalHeight));
       const cv = document.createElement('canvas');
       cv.width = Math.max(1, Math.round(img.naturalWidth * k));
@@ -484,11 +556,19 @@
   // ---------- เหตุการณ์ ----------
   const find = (arr, el) => arr.find((x) => x.id === el.dataset.id);
   const acts = {
-    new: () => openCharge(),
-    edit: (el) => openCharge(find(S.charges, el)),
-    close: (el) => el.closest('dialog').close(),
-    pick: (el) => { const e = $('#chargeForm').elements; e.provider.value = el.dataset.provider; e.station.value = el.dataset.station; hints(); e.cost.focus(); },
-    removeReceipt: () => { receipt = null; $('#receiptInput').value = ''; showReceipt(null); },
+    new: () => { queue = []; openCharge(); },
+    edit: (el) => { queue = []; openCharge(find(S.charges, el)); },
+    close: (el) => { if (queue.length && el.closest('#chargeDlg') && !confirm(`ยังเหลืออีก ${queue.length} ใบที่ยังไม่ได้ดู ปิดเลยไหม`)) return; el.closest('dialog').close(); },
+    pick: (el) => { const e = $('#chargeForm').elements; e.provider.value = el.dataset.provider; e.station.value = el.dataset.station; for (const k of ['provider', 'station']) { touched.add(k); e[k].classList.remove('filled'); } hints(); e.cost.focus(); },
+    zoomReceipt: (el) => el.classList.toggle('full'),
+    pasteReceipt: async () => {
+      let text = '';
+      try { text = await navigator.clipboard.readText(); } catch { /* ผู้ใช้ไม่อนุญาตหรือเบราว์เซอร์ไม่รองรับ */ }
+      if (!text.trim()) return setScan('ยังไม่มีข้อความที่คัดลอกไว้ เปิดรูปในแอปรูปภาพ กดค้างที่ตัวหนังสือ เลือกทั้งหมด แล้วคัดลอก');
+      scanId++;
+      fillFrom(text);
+    },
+    removeReceipt: () => { scanId++; setScan(''); receipt = null; $('#receiptInput').value = ''; showReceipt(null); },
     deleteCharge: async () => {
       if (!confirm('ลบรายการนี้ รวมถึงรูปใบเสร็จ? กู้คืนไม่ได้')) return;
       await DB.write([['charges', 'delete', editing.id], ['receipts', 'delete', editing.id]]);
@@ -577,13 +657,24 @@
   onSubmit('#maintForm', saveMaint);
   onSubmit('#visitForm', saveVisit);
   document.addEventListener('input', (ev) => { if (ev.target.id === 'search') { S.query = ev.target.value; $('#placeList').innerHTML = placeList(); } });
-  $('#chargeForm').addEventListener('input', hints);
+  $('#chargeForm').addEventListener('input', (ev) => {
+    if (ev.target.name) { touched.add(ev.target.name); ev.target.classList.remove('filled'); }
+    hints();
+  });
+  // event นี้มาช้ากว่าการเปิดใบถัดไปได้ จึงยกเลิกเฉพาะเมื่อฟอร์มปิดอยู่จริง
+  $('#chargeDlg').addEventListener('close', () => { if (!$('#chargeDlg').open) scanId++; });
   document.addEventListener('change', async (ev) => {
     if (ev.target.name === 'kind') syncKind();
     const file = ev.target.files?.[0];
     if (!file) return;
     try {
-      if (ev.target.id === 'receiptInput') { const src = await shrink(file); receipt = src; showReceipt(src); }
+      if (ev.target.id === 'receiptInput') {
+        const files = [...ev.target.files];
+        ev.target.value = '';
+        if (!editing) queue.push(...files.slice(1));
+        showQueue();
+        await takeReceipt(files[0]);
+      }
       if (ev.target.id === 'photoInput') {
         const target = editingVisit, files = [...ev.target.files];
         ev.target.value = '';
