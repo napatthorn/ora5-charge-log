@@ -318,11 +318,12 @@
   // หัวหน้าแรก: ฉากถนนตามเวลาจริง เส้นกลางถนนสว่างตามแบต
   function sceneCard() {
     const c = S.samples[S.samples.length - 1], h = nowHour(), charging = c?.charging === 1, bright = Art.ink(h) === '#ffffff';
-    const day = c && Core.localStamp(c.t).slice(0, 10);
+    const when = (ms) => { const day = Core.localStamp(ms).slice(0, 10); return (day === today() ? '' : dayLabel(day) + ' ') + clock(ms); };
     return `<section class="scene ${bright ? 'dark' : ''} ${charging ? 'charging' : ''} ${S.drove ? '' : 'arrive'}">${Art.scene({ hour: h, color: carColor(), soc: c?.soc ?? null, odo: latestOdo(), charging })}
       <div class="sky"><div><h1>ORA 5</h1>${c && has(c.soc) ? `<p class="soc-big">${fmt(c.soc)}<small>%</small></p><p>${charging ? `กำลังชาร์จ${c.chargeMin > 0 ? ` เหลือราว ${span(c.chargeMin * 6e4)}` : ''}` : has(c.range) ? `วิ่งได้อีก ${fmt(c.range)} กม.` : ''}</p>` : ''}</div>
       <button class="icon" data-tab="data" aria-label="ตั้งค่าและข้อมูล"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg></button></div></section>
-      ${c ? `<section class="card stack under"><div class="row"><p>${nameButton(c, world().spots)} ${mapPin(c)}</p><span class="muted">รถส่งมา ${day === today() ? '' : dayLabel(day) + ' '}${clock(c.t)}</span></div>
+      ${c ? `<section class="card stack under"><div class="row"><p>${nameButton(c, world().spots)} ${mapPin(c)}</p><span class="muted">เช็กล่าสุด ${when(c.read)}</span></div>
+        ${c.read - c.t > 6e5 ? `<p class="muted">รถส่งมา ${when(c.t)} ตอนจอดดับเครื่องรถจะไม่ส่งข้อมูลใหม่</p>` : ''}
         <ul class="pills">${carState(c).map(([t, bad]) => `<li class="${bad ? 'bad' : ''}">${t}</li>`).join('')}</ul>
         <div class="row"><button class="btn holo-btn" data-act="holo">ส่องรถ 3 มิติ</button>${has(c.range) && has(c.lat) ? '<button class="btn" data-act="reach">ไปได้ไกลแค่ไหน</button>' : ''}</div></section>` : '<div><button class="btn" data-act="holo">เลือกสีรถ</button></div>'}`;
   }
