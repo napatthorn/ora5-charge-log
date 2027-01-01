@@ -54,8 +54,8 @@ window.Sync = (() => {
     }
   }
   const snapshot = async () => {
-    const [charges, visits, tombs] = await Promise.all(['charges', 'visits', 'tombs'].map(DB.all));
-    return { charges, visits, tombs };
+    const [charges, visits, odos, tombs] = await Promise.all(['charges', 'visits', 'odos', 'tombs'].map(DB.all));
+    return { charges, visits, odos, tombs };
   };
 
   async function once(cfg) {
@@ -65,7 +65,7 @@ window.Sync = (() => {
     const inRepo = new Map(tree.filter((x) => x.type === 'blob').map((x) => [x.path, x.sha]));
     const blob = async (path) => (await call(cfg, 'GET', `/git/blobs/${inRepo.get(path)}`)).content;
     const oldText = inRepo.has('data.json') ? fromB64(await blob('data.json')) : null;
-    const remote = oldText ? Core.parseSync(oldText) : { charges: [], visits: [], tombs: [] };
+    const remote = oldText ? Core.parseSync(oldText) : { charges: [], visits: [], odos: [], tombs: [] };
 
     await nameFiles();
     let m = Core.mergeSync(await snapshot(), remote);
@@ -85,8 +85,9 @@ window.Sync = (() => {
       else if (old?.photoFiles?.join() !== v.photoFiles.join()) { const data = (await Promise.all(v.photoFiles.map(fetchImg))).filter(Boolean); if (data.length) ops.push(['photos', 'put', { id: v.id, data }]); }
       if (((await DB.get('visits', v.id))?.updatedAt ?? -1) < v.updatedAt) { await DB.write(ops); changed = true; }
     }
+    for (const o of m.toLocal.odos) if (((await DB.get('odos', o.id))?.updatedAt ?? -1) < o.updatedAt) { await DB.write([['odos', 'put', o]]); changed = true; }
     if (m.toLocal.del.length) {
-      await DB.write(m.toLocal.del.flatMap(([k, id]) => [[k, 'delete', id], [k === 'charges' ? 'receipts' : 'photos', 'delete', id]]));
+      await DB.write(m.toLocal.del.flatMap(([k, id]) => [[k, 'delete', id], ...(k === 'odos' ? [] : [[k === 'charges' ? 'receipts' : 'photos', 'delete', id]])]));
       changed = true;
     }
     if (m.tombs.length) await DB.write(m.tombs.map((t) => ['tombs', 'put', t]));

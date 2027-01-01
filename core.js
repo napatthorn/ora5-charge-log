@@ -37,24 +37,33 @@
     return s;
   }
 
-  // ค่าใช้จ่ายต่อกิโลเมตร: การชาร์จแต่ละครั้งเติมพลังงานที่ใช้ไปตั้งแต่ครั้งก่อน
-  // จึงนับระยะจากเลขไมล์ตั้งต้นถึงล่าสุด และไม่นับค่าชาร์จของรายการตั้งต้น
-  // ถ้าระบุเดือน จุดตั้งต้นคือเลขไมล์ล่าสุดก่อนเดือนนั้น (ถ้ามี)
-  function distanceStats(charges, month) {
-    const all = [...charges].sort(byDate);
-    const odo = all.map((c, i) => ({ c, i })).filter((x) => has(x.c.odo));
-    const inScope = month ? odo.filter((x) => monthOf(x.c) === month) : odo;
-    if (!inScope.length) return null;
-    const end = inScope[inScope.length - 1];
-    const before = month ? odo.filter((x) => monthOf(x.c) < month) : [];
-    const start = before.length ? before[before.length - 1] : inScope[0];
-    const km = end.c.odo - start.c.odo;
-    if (km <= 0) return null;
-    const used = all.slice(start.i + 1, end.i + 1);
+  // ค่าไฟต่อกิโลเมตร จากเลขไมล์สองจุด (ตอนชาร์จ หรือที่จดแยกใน odos)
+  // นับค่าชาร์จหลังจุดตั้งต้นถึงจุดจบ ถ้ารู้ % แบตทั้งสองจุด จะชดเชยไฟที่เหลือในแบตต่างกัน
+  // ถ้าไม่รู้ % แบต จุดจบต้องเป็นการชาร์จ ไม่งั้นไฟที่ใช้ไปแล้วแต่ยังไม่ได้เติมจะหายไปจากการคำนวณ
+  function distanceStats(charges, { odos = [], month = '', pack = 58.3, share = 0.92 } = {}) {
+    const pts = [
+      ...charges.filter((c) => has(c.odo)).map((c) => ({ date: c.date, odo: c.odo, soc: c.socAfter, charge: true })),
+      ...odos.map((o) => ({ date: o.date, odo: o.odo, soc: o.soc, charge: false })),
+    ].sort(byDate);
+    const scope = month ? pts.filter((p) => p.date.slice(0, 7) === month) : pts;
+    const before = month ? pts.filter((p) => p.date.slice(0, 7) < month) : [];
+    const start = before[before.length - 1] || scope[0];
+    const end = [...scope].reverse().find((p) => p.charge || (has(p.soc) && has(start.soc)));
+    if (!end || end === start || end.odo <= start.odo) return null;
+    const km = end.odo - start.odo;
+    const used = charges.filter((c) => c.date > start.date && c.date <= end.date);
     const sum = (k) => (used.every((c) => has(c[k])) ? used.reduce((a, c) => a + c[k], 0) : null);
-    const cost = sum('cost'), kwh = sum('kwh');
+    let cost = sum('cost'), kwh = sum('kwh');
+    const corrected = has(start.soc) && has(end.soc) && kwh !== null;
+    if (corrected) {
+      const real = kwh + (((start.soc - end.soc) / 100) * pack) / share;
+      const rate = kwh > 0 && cost !== null ? cost / kwh : used.length ? null : summarize(charges).perKwh;
+      if (real <= 0) return null;
+      if (rate === null) cost = null; else cost = real * rate;
+      kwh = real;
+    }
     return {
-      km,
+      km, corrected,
       perKm: cost === null ? null : cost / km,
       kwhPer100: kwh === null ? null : (kwh / km) * 100,
       missingCost: used.filter((c) => !has(c.cost)).length,
@@ -141,7 +150,7 @@
   const visitOrder = (a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : a.id < b.id ? -1 : 1);
 
   // ทริป = บันทึกที่ใช้ชื่อทริปเดียวกัน ค่าชาร์จนับจากการชาร์จที่อยู่ในช่วงวันของทริป
-  function trips(visits, charges) {
+  function trips(visits, charges, odos = []) {
     const g = new Map();
     for (const v of visits) if (v.trip) g.set(v.trip, [...(g.get(v.trip) || []), v]);
     return [...g].map(([name, list]) => {
@@ -149,7 +158,8 @@
       const start = list[0].date;
       const end = list.map(lastDay).sort().at(-1);
       const during = charges.filter((c) => c.date.slice(0, 10) >= start && c.date.slice(0, 10) <= end);
-      const odo = [...during, ...list].map((x) => x.odo).filter(has);
+      const near = odos.filter((o) => o.date.slice(0, 10) >= start && o.date.slice(0, 10) <= end);
+      const odo = [...during, ...list, ...near].map((x) => x.odo).filter(has);
       const km = odo.length > 1 ? Math.max(...odo) - Math.min(...odo) : 0;
       const spent = list.reduce((a, v) => a + (v.cost ?? 0), 0);
       const charge = summarize(during);
@@ -209,7 +219,12 @@
       thumb: isImg(v.thumb) ? v.thumb : '', photoCount: photoFiles.length, photoFiles, updatedAt: numOr(v.updatedAt) ?? 0,
     };
   }
-  const CLEAN = { charges: cleanCharge, visits: cleanVisit };
+  function cleanOdo(o) {
+    if (!o || !okId(o.id) || !isStamp(o.date) || !(numOr(o.odo) > 0)) return null;
+    const soc = numOr(o.soc);
+    return { id: o.id, date: o.date, odo: o.odo, soc: soc !== null && soc <= 100 ? soc : null, updatedAt: numOr(o.updatedAt) ?? 0 };
+  }
+  const CLEAN = { charges: cleanCharge, visits: cleanVisit, odos: cleanOdo };
   const cleanAll = (kind, list) => (Array.isArray(list) ? list : []).map(CLEAN[kind]).filter(Boolean);
 
   // ไฟล์สำรองแบบกดบันทึกเอง มีรูปฝังอยู่ในไฟล์
@@ -223,28 +238,28 @@
     // ชื่อไฟล์รูปคำนวณใหม่ตอนซิงก์ เพราะรูปในไฟล์คือของจริง
     const charges = cleanAll('charges', d.charges).map((c) => ({ ...c, receiptFile: '', hasReceipt: withImg.has(c.id) }));
     const visits = cleanAll('visits', d.visits).map((v) => ({ ...v, photoFiles: [], photoCount: count.get(v.id) || 0 }));
-    return { charges, receipts, visits, photos, skipped: d.charges.length - charges.length + arr(d.visits).length - visits.length };
+    return { charges, receipts, visits, photos, odos: cleanAll('odos', d.odos), skipped: d.charges.length - charges.length + arr(d.visits).length - visits.length };
   }
 
   // ---------- ซิงก์ ----------
-  const SYNC_KINDS = ['charges', 'visits'];
+  const SYNC_KINDS = ['charges', 'visits', 'odos'];
   const byId = (a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
   function parseSync(text) {
     const d = JSON.parse(text);
     if (!d || d.app !== 'ora5-sync') throw new Error('ไฟล์ข้อมูลใน repo ไม่ใช่ของแอปนี้');
     if (d.version !== 1) throw new Error('ข้อมูลใน repo มาจากแอปรุ่นใหม่กว่า อัปเดตแอปก่อน');
-    const tombs = (Array.isArray(d.tombs) ? d.tombs : []).filter((t) => t && /^(charges|visits):./.test(t.id) && numOr(t.at) !== null).map((t) => ({ id: t.id, at: t.at }));
-    return { charges: cleanAll('charges', d.charges), visits: cleanAll('visits', d.visits), tombs };
+    const tombs = (Array.isArray(d.tombs) ? d.tombs : []).filter((t) => t && /^(charges|visits|odos):./.test(t.id) && numOr(t.at) !== null).map((t) => ({ id: t.id, at: t.at }));
+    return { charges: cleanAll('charges', d.charges), visits: cleanAll('visits', d.visits), odos: cleanAll('odos', d.odos), tombs };
   }
-  const syncText = (m) => JSON.stringify({ app: 'ora5-sync', version: 1, charges: m.charges, visits: m.visits, tombs: m.tombs }, null, 1);
+  const syncText = (m) => JSON.stringify({ app: 'ora5-sync', version: 1, charges: m.charges, visits: m.visits, odos: m.odos, tombs: m.tombs }, null, 1);
   // รวมทีละรายการ: แก้ล่าสุดชนะ การลบก็นับเป็นการแก้ ข้อมูลตัวอย่างไม่ซิงก์
   function mergeSync(local, remote) {
     const tomb = new Map();
     for (const t of [...local.tombs, ...remote.tombs]) tomb.set(t.id, Math.max(t.at, tomb.get(t.id) ?? 0));
-    const out = { toLocal: { charges: [], visits: [], del: [] } };
+    const out = { toLocal: { charges: [], visits: [], odos: [], del: [] } };
     for (const kind of SYNC_KINDS) {
       const L = new Map(cleanAll(kind, local[kind]).filter((x) => !x.id.startsWith('demo-')).map((x) => [x.id, x]));
-      const R = new Map(remote[kind].map((x) => [x.id, x]));
+      const R = new Map((remote[kind] || []).map((x) => [x.id, x]));
       out[kind] = [];
       for (const id of new Set([...L.keys(), ...R.keys()])) {
         const l = L.get(id), x = R.get(id);

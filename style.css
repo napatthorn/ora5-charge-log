@@ -177,3 +177,5 @@ dialog input.filled{border-color:var(--accent);background:var(--wash)}
 .steps a{color:inherit;font-weight:600}
 .field{display:grid;gap:4px;font-size:.9rem;color:var(--ink2)}
 .field input{width:100%;min-height:46px;padding:8px 12px;border:1px solid var(--base);border-radius:10px;background:var(--bg);color:var(--ink);font-size:1rem}
+.rate-big{font-size:2.3rem;font-weight:700;line-height:1.2}
+.rate-big small{font-size:1rem;font-weight:500;color:var(--ink2)}

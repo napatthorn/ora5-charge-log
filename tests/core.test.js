@@ -25,8 +25,8 @@ test('บาท/กม. ไม่นับค่าชาร์จของร�
 
 test('บาท/กม. รายเดือนต่อจากเลขไมล์เดือนก่อน', () => {
   const list = [ch('2026-12-30', { odo: 1000, cost: 500 }), ch('2027-01-05', { odo: 1200, cost: 100 })];
-  assert.equal(C.distanceStats(list, '2027-01').perKm, 0.5);
-  assert.equal(C.distanceStats(list, '2026-12'), null);
+  assert.equal(C.distanceStats(list, { month: '2027-01' }).perKm, 0.5);
+  assert.equal(C.distanceStats(list, { month: '2026-12' }), null);
 });
 
 test('บาท/กม. ไม่เดาเมื่อขาดค่าใช้จ่าย', () => {
@@ -205,4 +205,27 @@ test('ใบซ้ำ: แน่ใจเมื่อเลขอ้างอิ
   assert.equal(f({ date: '2026-12-01T18:00', cost: 100, kwh: 20 }), false);
   assert.equal(f({ cost: 100, kwh: 20 }), undefined);
   assert.equal(C.findDuplicate([a], a), null);
+});
+
+const od = (date, odo, soc = null) => ({ id: 'o' + n++, date: date + 'T08:00', odo, soc, updatedAt: 1 });
+test('บาท/กม. จากเลขไมล์ที่จดเอง ชดเชย % แบต', () => {
+  // แบต 50 kWh ไม่มีการสูญเสีย: ซื้อ 20 kWh และแบตลดอีก 20% (10 kWh) = ใช้จริง 30 kWh ใน 200 กม.
+  const list = [ch('2027-01-02', { kwh: 20, cost: 100 })], odos = [od('2027-01-01', 1000, 80), od('2027-01-03', 1200, 60)];
+  const d = C.distanceStats(list, { odos, pack: 50, share: 1 });
+  assert.deepEqual([d.km, d.perKm, d.kwhPer100, d.corrected], [200, 0.75, 15, true]);
+});
+test('บาท/กม. ระหว่างจดสองครั้งที่ยังไม่ชาร์จ ใช้ราคาไฟเฉลี่ยที่เคยจ่าย', () => {
+  const list = [ch('2026-12-01', { kwh: 10, cost: 60 })];
+  const d = C.distanceStats(list, { odos: [od('2027-01-01', 1000, 80), od('2027-01-02', 1100, 50)], pack: 50, share: 1 });
+  assert.equal(d.perKm, 0.9);
+});
+test('ไม่มี % แบต: ไม่ใช้เลขไมล์ที่จดเองเป็นจุดจบ', () => {
+  assert.equal(C.distanceStats([ch('2026-12-01', { kwh: 10, cost: 60 })], { odos: [od('2027-01-01', 1000), od('2027-01-02', 1100)] }), null);
+  const d = C.distanceStats([ch('2027-01-02', { kwh: 15, cost: 75, odo: 1100 })], { odos: [od('2027-01-01', 1000), od('2027-01-03', 1300)] });
+  assert.deepEqual([d.km, d.perKm, d.corrected], [100, 0.75, false]);
+});
+test('ซิงก์เลขไมล์ที่จด และไฟล์เก่าที่ยังไม่มีก็อ่านได้', () => {
+  const a = od('2027-01-01', 1000, 80);
+  const m = C.mergeSync(sy({ odos: [a] }), C.parseSync('{"app":"ora5-sync","version":1,"charges":[],"visits":[],"tombs":[]}'));
+  assert.deepEqual(C.parseSync(C.syncText(m)).odos, [a]);
 });

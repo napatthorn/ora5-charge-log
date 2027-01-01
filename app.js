@@ -16,7 +16,7 @@
   const dayLabel = (s) => asDate(s).toLocaleDateString('th-TH', { day: 'numeric', month: 'short' });
   const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 
-  const S = { charges: [], visits: [], sync: null, syncing: false, syncError: '', travelBy: 'trips', query: '', tab: 'home', month: today().slice(0, 7), metric: 'cost', rankKey: 'provider', rankScope: 'all' };
+  const S = { charges: [], visits: [], odos: [], sync: null, syncing: false, syncError: '', travelBy: 'trips', query: '', tab: 'home', month: today().slice(0, 7), metric: 'cost', rankKey: 'provider', rankScope: 'all' };
   let editing = null;
   let receipt; // undefined = ไม่เปลี่ยน, null = เอาออก, string = รูปใหม่
 
@@ -30,7 +30,8 @@
   const fail = (e) => { console.error(e); toast('ไม่สำเร็จ: ' + (e?.message || e)); };
 
   async function reload(draw = true) {
-    [S.charges, S.visits, S.sync] = await Promise.all([DB.all('charges'), DB.all('visits'), Sync.config()]);
+    [S.charges, S.visits, S.odos, S.sync] = await Promise.all([DB.all('charges'), DB.all('visits'), DB.all('odos'), Sync.config()]);
+    S.odos.sort(Core.byDate);
     S.charges.sort(Core.byDate);
     S.visits.sort(Core.visitOrder);
     if (draw) render();
@@ -43,7 +44,11 @@
     if (S.tab === 'home') drawChart();
   }
 
-  const latestOdo = () => Core.currentOdo([...S.charges, ...S.visits]);
+  const latestOdo = () => Core.currentOdo([...S.charges, ...S.visits, ...S.odos]);
+  function driveStats(month) {
+    const b = Core.batteryShare(S.charges, BATTERY_KWH);
+    return Core.distanceStats(S.charges, { odos: S.odos, month, pack: BATTERY_KWH, share: b?.plausible ? Math.min(1, b.share) : 0.92 });
+  }
   const isDemo = (x) => x.id.startsWith('demo-');
   const demoNotice = () => [...S.charges, ...S.visits].some(isDemo)
     ? '<div class="notice row"><span>กำลังแสดงข้อมูลตัวอย่าง ไม่ใช่ข้อมูลจริง</span><button class="link" data-act="clearDemo">ลบข้อมูลตัวอย่าง</button></div>' : '';
@@ -62,7 +67,7 @@
     if (!S.charges.length) return emptyState();
     const inMonth = S.charges.filter((c) => Core.monthOf(c) === S.month);
     const s = Core.summarize(inMonth);
-    const d = Core.distanceStats(S.charges, S.month);
+    const d = driveStats(S.month);
     const prevM = Core.shiftMonth(S.month, -1);
     const prev = Core.summarize(S.charges.filter((c) => Core.monthOf(c) === prevM));
     const saved = inMonth.reduce((a, c) => a + Core.savedOf(c), 0);
@@ -90,6 +95,7 @@
         ${d && d.kwhPer100 !== null ? `<p class="muted">ใช้ไฟประมาณ ${fmt(d.kwhPer100, 1)} kWh ต่อ 100 กม.</p>` : ''}
         <div><button class="btn" data-act="share">แชร์สรุปเดือนนี้</button></div>
       </section>
+      ${driveCard()}
       <div class="stack cols">
         <section class="card stack">
           <div class="row"><h2>${S.metric === 'cost' ? 'ค่าชาร์จรายเดือน (บาท)' : 'พลังงานรายเดือน (kWh)'}</h2>
@@ -107,6 +113,41 @@
       ${speedCard()}</div>`;
   }
   const seg = (key, val, label) => `<button data-set="${key}" data-val="${val}" aria-pressed="${S[key] === val}">${label}</button>`;
+
+  function driveCard() {
+    const d = driveStats(), last = latestOdo(), points = S.odos.length + S.charges.filter((c) => has(c.odo)).length;
+    const body = d && d.perKm !== null
+      ? `<p class="rate-big">${fmt(d.perKm, 2)} <small>บาทต่อกิโลเมตร</small></p>
+        <p>100 บาทวิ่งได้ราว <b>${fmt(100 / d.perKm)} กม.</b>${d.kwhPer100 !== null ? ` ใช้ไฟ ${fmt(d.kwhPer100, 1)} kWh ต่อ 100 กม.` : ''}</p>
+        <p class="muted">คิดจาก ${fmt(d.km)} กม. ${d.corrected ? 'ปรับตาม % แบตที่เหลือแล้ว' : 'ยังไม่ได้ปรับตาม % แบต'}${d.km < 300 ? ' ระยะยังสั้น ตัวเลขจะนิ่งขึ้นเมื่อวิ่งมากขึ้น' : ''}</p>`
+      : `<p>${!points ? 'จดเลขไมล์กับ % แบตตอนนี้ไว้เป็นจุดตั้งต้น' : d?.missingCost ? `รอค่าใช้จ่ายของการชาร์จ ${d.missingCost} ครั้ง`
+        : `มีจุดตั้งต้นแล้ว จดอีกครั้งหลังขับไปสักพัก`}</p><p class="muted">${!points ? 'ครั้งหน้าจดอีกที แอปจะบอกว่าวิ่งกิโลละกี่บาท' : 'ใส่ % แบตทุกครั้งที่จด หรือใส่เลขไมล์ตอนบันทึกการชาร์จ'}</p>`;
+    return `<section class="card stack"><div class="row"><h2>วิ่งกิโลละเท่าไร</h2>${last !== null ? `<span class="muted">เลขไมล์ล่าสุด ${fmt(last)} กม.</span>` : ''}</div>${body}
+      <div><button class="btn" data-act="newOdo">จดเลขไมล์</button></div>
+      ${S.odos.length ? `<details><summary>เลขไมล์ที่จดไว้ ${S.odos.length} ครั้ง</summary><ul class="entries">${[...S.odos].reverse().map((o) => `<li class="row"><span>${fmt(o.odo)} กม.${has(o.soc) ? ` · แบต ${num(o.soc)}%` : ''} <span class="muted">${esc(dayLabel(o.date))} ${esc(o.date.slice(11))}</span></span><button class="link danger" data-act="deleteOdo" data-id="${esc(o.id)}">ลบ</button></li>`).join('')}</ul></details>` : ''}</section>`;
+  }
+  function openOdo() {
+    const f = $('#odoForm');
+    f.reset();
+    f.elements.date.value = nowLocal();
+    f.elements.odo.placeholder = has(latestOdo()) ? fmt(latestOdo()) : '';
+    $('#odoError').textContent = '';
+    $('#odoDlg').showModal();
+  }
+  async function saveOdo() {
+    const e = $('#odoForm').elements;
+    const o = { id: newId(), date: e.date.value.slice(0, 16), odo: Core.parseNum(e.odo.value), soc: Core.parseNum(e.soc.value), updatedAt: Date.now() };
+    const bad = Core.odoConflict([...S.charges, ...S.odos], o);
+    const err = !(o.odo > 0) ? 'ใส่เลขไมล์เป็นตัวเลข' : e.soc.value.trim() && !(has(o.soc) && o.soc >= 0 && o.soc <= 100) ? 'แบตต้องเป็น 0 ถึง 100' : !o.date ? 'ใส่วันและเวลาด้วย'
+      : bad ? (bad.kind === 'low' ? `น้อยกว่าที่จดไว้ก่อนหน้า (${fmt(bad.km)} กม.)` : `มากกว่าที่จดไว้หลังจากนั้น (${fmt(bad.km)} กม.)`) : '';
+    $('#odoError').textContent = err;
+    if (err) return;
+    await DB.write([['odos', 'put', o]]);
+    $('#odoDlg').close();
+    await reload();
+    queueSync();
+    toast('จดเลขไมล์แล้ว');
+  }
 
   function speedCard() {
     const list = Core.speedRank(S.charges).slice(0, 6), b = Core.batteryShare(S.charges, BATTERY_KWH);
@@ -204,9 +245,11 @@
   }
   function tripList() {
     const loose = S.visits.filter((v) => !v.trip).reverse();
-    return Core.trips(S.visits, S.charges).map((t) => `<section class="card"><h2>${esc(t.name)}</h2>
+    const drive = driveStats();
+    return Core.trips(S.visits, S.charges, S.odos).map((t) => `<section class="card"><h2>${esc(t.name)}</h2>
       <p class="muted">${[dayRange(t.start, t.end), t.visits.length + ' แห่ง', t.nights && t.nights + ' คืน', t.km && fmt(t.km) + ' กม.'].filter(Boolean).join(' · ')}</p>
       <p>รวม ${fmt(t.total)} บาท <span class="muted">(ที่เที่ยวและที่พัก ${fmt(t.spent)} · ชาร์จ ${t.chargeCount} ครั้ง ${fmt(t.chargeCost)})</span></p>
+      ${t.km && drive && drive.perKm !== null ? `<p class="muted">ค่าไฟที่ใช้วิ่งจริงราว ${fmt(t.km * drive.perKm)} บาท</p>` : ''}
       <ul class="entries">${t.visits.map((v) => visitRow(v)).join('')}</ul></section>`).join('')
       + (loose.length ? `<section class="card"><h2>ไม่ได้อยู่ในทริป</h2><ul class="entries">${loose.map((v) => visitRow(v)).join('')}</ul></section>` : '');
   }
@@ -480,7 +523,7 @@
     }
     const dup = Core.findDuplicate(S.charges, { ...o, id: editing?.id });
     $('#dupHint').textContent = !dup ? '' : dup.sure ? dupText(dup.charge) : 'มีรายการวันเดียวกันยอดเท่ากันอยู่แล้ว ถ้าเป็นคนละครั้งบันทึกต่อได้';
-    const bad = Core.odoConflict(S.charges, { ...o, id: editing?.id });
+    const bad = Core.odoConflict([...S.charges, ...S.odos], { ...o, id: editing?.id });
     if (bad) {
       g.textContent = bad.kind === 'low' ? `น้อยกว่าครั้งก่อนหน้า (${fmt(bad.km)} กม.)` : `มากกว่าครั้งถัดไป (${fmt(bad.km)} กม.)`;
       g.classList.add('warn');
@@ -570,13 +613,13 @@
     if (!confirm(`นำเข้าการชาร์จ ${b.charges.length} รายการ และสถานที่ ${b.visits.length} บันทึก รายการเดิมที่ซ้ำกันจะถูกแทนที่ด้วยข้อมูลในไฟล์ ทำต่อไหม`)) return;
     // นับเป็นการแก้ตอนนี้ เพื่อให้รายการที่เคยลบแล้วกลับมาได้
     const at = Date.now();
-    await DB.write([...b.charges.map((c) => ['charges', 'put', { ...c, updatedAt: at }]), ...b.receipts.map((r) => ['receipts', 'put', r]), ...b.visits.map((v) => ['visits', 'put', { ...v, updatedAt: at }]), ...b.photos.map((p) => ['photos', 'put', p])]);
+    await DB.write([...b.charges.map((c) => ['charges', 'put', { ...c, updatedAt: at }]), ...b.receipts.map((r) => ['receipts', 'put', r]), ...b.visits.map((v) => ['visits', 'put', { ...v, updatedAt: at }]), ...b.odos.map((o) => ['odos', 'put', { ...o, updatedAt: at }]), ...b.photos.map((p) => ['photos', 'put', p])]);
     await reload();
     queueSync();
     toast(`นำเข้าแล้ว ${b.charges.length + b.visits.length} รายการ${b.skipped ? ` ข้ามที่ผิดรูปแบบ ${b.skipped}` : ''}`);
   }
   function monthReport() {
-    const list = S.charges.filter((c) => Core.monthOf(c) === S.month), s = Core.summarize(list), d = Core.distanceStats(S.charges, S.month);
+    const list = S.charges.filter((c) => Core.monthOf(c) === S.month), s = Core.summarize(list), d = driveStats(S.month);
     return [`สรุปค่าชาร์จ ${monthLong(S.month)}`, `รวม ${fmt(s.cost)} บาท · ${fmt(s.kwh, 1)} kWh · ${s.count} ครั้ง`,
       s.perKwh !== null && `เฉลี่ย ${fmt(s.perKwh, 2)} บาท/kWh`, d && d.perKm !== null && `วิ่ง ${fmt(d.km)} กม. ตกกิโลละ ${num(d.perKm)} บาท`,
       ...Core.rankBy(list, 'provider').map((p) => `- ${p.name}: ${fmt(p.cost)} บาท (${fmt(p.perKwh, 2)}/kWh)`),
@@ -630,6 +673,12 @@
     },
     prevMonth: () => { S.month = Core.shiftMonth(S.month, -1); render(); },
     nextMonth: () => { S.month = Core.shiftMonth(S.month, 1); render(); },
+    newOdo: () => openOdo(),
+    deleteOdo: async (el) => {
+      if (!confirm('ลบเลขไมล์ที่จดไว้นี้?')) return;
+      await DB.write([['odos', 'delete', el.dataset.id], ['tombs', 'put', { id: 'odos:' + el.dataset.id, at: Date.now() }]]);
+      await reload(); queueSync();
+    },
     syncNow: () => syncNow(),
     syncOff: async () => { if (!confirm('เลิกเชื่อมกับ GitHub? ข้อมูลในเครื่องและใน repo ยังอยู่ แต่จะไม่สำรองอัตโนมัติ')) return; await Sync.disconnect(); S.syncError = ''; await reload(); },
     rescan: () => rescan(),
@@ -659,7 +708,7 @@
       $('#visitDlg').close(); await reload(); queueSync(); toast('ลบแล้ว');
     },
     csvVisits: () => saveFile(`ora5-travel-${today()}.csv`, Core.visitsCSV(S.visits), 'text/csv'),
-    backup: async () => saveFile(`ora5-backup-${today()}.json`, JSON.stringify({ app: 'ora5-charge-log', version: 1, charges: S.charges, visits: S.visits, receipts: await DB.all('receipts'), photos: await DB.all('photos') }), 'application/json'),
+    backup: async () => saveFile(`ora5-backup-${today()}.json`, JSON.stringify({ app: 'ora5-charge-log', version: 1, charges: S.charges, visits: S.visits, odos: S.odos, receipts: await DB.all('receipts'), photos: await DB.all('photos') }), 'application/json'),
     csvAll: () => saveFile(`ora5-charges-${today()}.csv`, Core.toCSV(S.charges), 'text/csv'),
     csvMonth: () => saveFile(`ora5-charges-${S.month}.csv`, Core.toCSV(S.charges.filter((c) => Core.monthOf(c) === S.month)), 'text/csv'),
     share: async () => {
@@ -713,6 +762,7 @@
     catch (e) { const el = $('#syncError'); if (el) el.textContent = e.message; b.disabled = false; }
   });
   onSubmit('#visitForm', saveVisit);
+  onSubmit('#odoForm', saveOdo);
   document.addEventListener('input', (ev) => { if (ev.target.id === 'search') { S.query = ev.target.value; $('#placeList').innerHTML = placeList(); } });
   $('#chargeForm').addEventListener('input', (ev) => {
     if (ev.target.name) { touched.add(ev.target.name); ev.target.classList.remove('filled'); }
