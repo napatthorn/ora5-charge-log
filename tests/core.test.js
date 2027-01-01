@@ -412,3 +412,11 @@ test('เติมข้อมูลการชาร์จจากรถ: ร
   assert.equal(C.undatedCharge(s, [], 25.4), '2027-01-01T09:00');
   assert.equal(C.undatedCharge(s, [], 9), null);
 });
+
+test('ค่าชาร์จรวมหารเลขไมล์: ไม่ตอบถ้าใบเสร็จน่าจะไม่ครบ', () => {
+  const list = [ch('2027-01-01', { kwh: 150, cost: 1000 }), ch('2027-01-02', { kwh: 130, cost: 900 })];
+  assert.equal(C.lifetimeCost(list, 2000).perKm, 0.95);
+  assert.equal(C.lifetimeCost(list, 20000), null);
+  assert.equal(C.lifetimeCost([...list, ch('2027-01-03', { kwh: 20 })], 2000), null);
+  assert.equal(C.lifetimeCost(list, null), null);
+});

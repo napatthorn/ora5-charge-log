@@ -406,6 +406,13 @@
     }
     return out;
   }
+  // ค่าชาร์จทั้งหมดหารเลขไมล์รวม ใช้ได้เมื่อบันทึกครบตั้งแต่ออกรถ
+  // ถ้า kWh ต่อ 100 กม. ต่ำหรือสูงเกินรถไฟฟ้าทั่วไป แปลว่าใบเสร็จไม่ครบหรือรถวิ่งมาก่อนเริ่มจด จึงไม่ตอบ
+  function lifetimeCost(charges, odo) {
+    if (!(odo >= 500) || !charges.length || charges.some(isPending)) return null;
+    const s = summarize(charges), kwh100 = (s.kwh / odo) * 100;
+    return kwh100 < 10 || kwh100 > 26 ? null : { km: odo, cost: s.cost, kwh: s.kwh, count: s.count, perKm: s.cost / odo, paidPer100: kwh100 };
+  }
   // ค่าไฟต่อกิโลเมตรจากแบตที่ใช้จริง: %ที่ใช้ x kWh ที่จ่ายต่อ 1% x ราคาต่อ kWh หารด้วยระยะ
   // นับทุก % ที่ลดลงรวมตอนจอด ช่วงที่ตัวเชื่อมปิดจะใช้เมื่อสมเหตุผลเท่านั้น ไม่งั้นตัดทั้งระยะและไฟออก
   function carCost(samples, charges, { month = '', pack = 58.3 } = {}) {
@@ -801,5 +808,5 @@
     return out;
   }
 
-  return { has, monthOf, byDate, isPending, parseNum, shiftMonth, shiftDay, summarize, distanceStats, monthlySeries, rankBy, frequentPlaces, currentOdo, odoConflict, toCSV, parseBackup, parseSync, syncText, mergeSync, findDuplicate, metersBetween, carTimeline, parseCar, localStamp, carDays, carRises, missingCharges, carFacts, undatedCharge, paidPerPercent, carCost, carPlaces, carRoutes, viaPoints, nearestTambon, nearestPlace, minutesOf, avgKw, savedOf, speedRank, batteryShare, estimatePerKm, cheapestSwitch, timeBands, records, KINDS, lastDay, nightsOf, visitOrder, trips, landmarks, visitsCSV, parseReceipt, niceTicks };
+  return { has, monthOf, byDate, isPending, parseNum, shiftMonth, shiftDay, summarize, distanceStats, monthlySeries, rankBy, frequentPlaces, currentOdo, odoConflict, toCSV, parseBackup, parseSync, syncText, mergeSync, findDuplicate, metersBetween, carTimeline, parseCar, localStamp, carDays, carRises, missingCharges, carFacts, undatedCharge, paidPerPercent, lifetimeCost, carCost, carPlaces, carRoutes, viaPoints, nearestTambon, nearestPlace, minutesOf, avgKw, savedOf, speedRank, batteryShare, estimatePerKm, cheapestSwitch, timeBands, records, KINDS, lastDay, nightsOf, visitOrder, trips, landmarks, visitsCSV, parseReceipt, niceTicks };
 });

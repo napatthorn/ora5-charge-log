@@ -145,10 +145,13 @@
   const seg = (key, val, label) => `<button data-set="${key}" data-val="${val}" aria-pressed="${S[key] === val}">${label}</button>`;
 
   function driveCard() {
-    const d = driveStats(), guess = bestPerKm(), last = latestOdo(), auto = S.samples.length > 0;
+    const guess = bestPerKm(), d = guess?.drive, all = guess?.all, last = latestOdo(), auto = S.samples.length > 0;
     const odo = S.samples.map((x) => x.odo).filter(has), gone = odo.length ? odo[odo.length - 1] - odo[0] : 0;
     const head = (v, rough) => `<p class="rate-big">${rough}${fmt(v, 2)} <small>บาทต่อกิโลเมตร</small></p><p>100 บาทวิ่งได้ราว <b>${fmt(100 / v)} กม.</b></p>`;
-    const body = d && d.perKm !== null
+    const body = all
+      ? head(all.perKm, '') + `<p class="muted">จ่ายค่าชาร์จ ${fmt(all.cost)} บาท จาก ${all.count} ครั้ง ÷ เลขไมล์รวม ${fmt(all.km)} กม. (ซื้อไฟ ${fmt(all.paidPer100, 1)} kWh ต่อ 100 กม.)</p>
+        <p class="muted">ถูกต้องเมื่อบันทึกการชาร์จครบตั้งแต่ออกรถ ถ้ามีครั้งที่ไม่ได้บันทึก ค่าจริงจะสูงกว่านี้</p>`
+      : d && d.perKm !== null
       ? head(d.perKm, '') + (d.car
         ? `<p class="muted">รถใช้ไฟ ${fmt(d.kwhPer100, 1)} kWh ต่อ 100 กม. ผลคลาดได้ราว ±${fmt(Math.max(1, d.error * 100))}% และจะแม่นขึ้นเมื่อวิ่งมากขึ้น</p>
           <details><summary>คิดอย่างไร</summary><p class="muted">วิ่ง ${fmt(d.km)} กม. ใช้แบต ${fmt(d.pct)}% × จ่ายไฟ ${fmt(d.perPct, 2)} kWh ต่อแบต 1% (${d.measured ? `วัดจากใบเสร็จ ${d.measured} ครั้ง` : 'ค่าประมาณ จนกว่าจะมีใบที่รู้ % แบตก่อนและหลัง'}) × ${fmt(d.price, 2)} บาทต่อ kWh รวมไฟที่หายตอนชาร์จและแบตที่ลดตอนจอดแล้ว</p></details>`
@@ -370,8 +373,10 @@
   const shareOf = () => { const b = Core.batteryShare(S.charges, BATTERY_KWH); return b?.plausible ? Math.min(1, b.share) : 0.92; };
   // ค่าจริงจากเลขไมล์ถ้ามี ไม่งั้นค่าประมาณ
   function bestPerKm() {
-    const d = driveStats();
-    if (d && d.perKm !== null) return { perKm: d.perKm, real: true };
+    const d = driveStats(), odo = S.samples.length ? latestOdo() : null, all = odo && Core.lifetimeCost(S.charges.filter((c) => !isDemo(c)), odo);
+    // ระยะที่เก็บจากรถยังสั้น % แบตปัดเศษมีผลมาก ใช้ยอดรวมตั้งแต่ออกรถก่อน
+    if (d && d.perKm !== null && (d.km >= 300 || !all)) return { perKm: d.perKm, real: true, drive: d };
+    if (all) return { perKm: all.perKm, real: true, all };
     const e = Core.estimatePerKm(S.charges, { carKwh100: CAR_KWH100, share: shareOf() });
     return e && { ...e, real: false };
   }
