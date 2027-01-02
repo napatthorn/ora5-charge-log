@@ -33,6 +33,7 @@
     let meta;
     [S.charges, S.visits, S.odos, S.places, meta] = await Promise.all(['charges', 'visits', 'odos', 'places', 'meta'].map(DB.all));
     S.sync = meta.find((m) => m.id === 'sync');
+    S.health = meta.find((m) => m.id === 'carHealth');
     S.samples = meta.filter((m) => m.id.startsWith('car:')).flatMap((m) => m.samples).sort((a, b) => a.t - b.t || a.read - b.read);
     S.odos.sort(Core.byDate);
     S.charges.sort(Core.byDate);
@@ -142,7 +143,7 @@
     const saved = inMonth.reduce((a, c) => a + Core.savedOf(c), 0);
     const guess = bestPerKm(), perKm = d && d.perKm !== null ? num(d.perKm) : guess ? roughly(guess) + fmt(guess.perKm, 2) : '–';
     const kmNote = d && d.perKm !== null ? `จาก ${fmt(d.km)} กม.` : guess ? (guess.real ? 'เฉลี่ยทั้งหมด' : 'ค่าประมาณ') : 'รอค่าใช้จ่ายและ kWh';
-    return `<div class="stack">${sceneCard()}${installNotice()}${demoNotice()}
+    return `<div class="stack">${sceneCard()}${healthNotice()}${installNotice()}${demoNotice()}
       ${!S.sync && S.charges.some((c) => !isDemo(c)) ? '<div class="notice row"><span>ข้อมูลอยู่ในเครื่องนี้เครื่องเดียว</span><button class="link" data-tab="data">ตั้งค่าสำรองอัตโนมัติ</button></div>'
         : S.sync && S.syncError ? `<div class="notice row"><span>ยังไม่ได้สำรอง: ${esc(S.syncError)}</span><button class="link" data-tab="data">ดู</button></div>` : ''}
       ${waiting().length ? `<div class="notice row"><span>รถชาร์จแล้ว ${waiting().length} ครั้ง รอใบเสร็จ</span><button class="link" data-tab="list">ดู</button></div>` : ''}<section class="card hero sign">
@@ -314,6 +315,13 @@
     const doors = any(['doorFL', 'doorFR', 'doorRL', 'doorRR', 'trunk'], (x) => x === 1), wins = any(['winFL', 'winFR', 'winRL', 'winRR'], (x) => x !== 1);
     return [has(c.lock) && (c.lock === 0 ? ['ล็อกแล้ว'] : ['ยังไม่ล็อก', 1]), doors !== null && (doors ? [c.trunk === 1 ? 'ฝาท้ายเปิดอยู่' : 'ประตูเปิดอยู่', 1] : ['ประตูปิดครบ']),
       wins !== null && (wins ? ['กระจกเปิดอยู่', 1] : ['กระจกปิดครบ']), has(c.ac) && [c.ac === 1 ? 'เปิดแอร์อยู่' : 'ปิดแอร์แล้ว'], c.charging === 1 ? [`กำลังชาร์จ${c.chargeMin > 0 ? ` เหลือราว ${span(c.chargeMin * 6e4)}` : ''}`] : c.charging === 3 ? ['ชาร์จเสร็จแล้ว'] : c.charging === 6 ? ['ชาร์จขัดข้อง', 1] : c.charging === 2 || c.charging === 5 ? ['เสียบสายแล้ว รอไฟ'] : c.plug === 1 && ['เสียบสายอยู่']].filter(Boolean);
+  }
+  // ตัวอ่านรถหยุดโดยไม่มีใครรู้ไม่ได้ ต้องบอกว่าตั้งแต่เมื่อไรและแก้อย่างไร
+  function healthNotice() {
+    const h = S.health;
+    if (!S.sync || !h?.problem) return '';
+    const day = Core.localStamp(h.since).slice(0, 10), from = h.since ? ` ตั้งแต่ ${day === today() ? '' : dayLabel(day) + ' '}${clock(h.since)}` : '';
+    return `<div class="notice">อ่านข้อมูลรถไม่ได้${from} ${h.problem === 'login' ? 'เพราะบัญชี GWM ของตัวอ่านรถหลุด ต้องล็อกอินใหม่ที่คอมด้วย 1-login.cmd แล้วเปิด 3-cloud.cmd' : 'ระบบ GWM มีปัญหา จะลองใหม่ให้เองรอบถัดไป'}</div>`;
   }
   // หัวหน้าแรก: ฉากถนนตามเวลาจริง เส้นกลางถนนสว่างตามแบต
   function sceneCard() {

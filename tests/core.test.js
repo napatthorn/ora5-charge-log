@@ -482,3 +482,9 @@ test('สลับมือถือที่ต่อรถกลางทา�
   assert.deepEqual([tl[1].km, tl[1].from, tl[1].to, tl[1].path.length], [30, T(8), T(8, 40), 3]);
   assert.deepEqual(C.carTimeline([...trip, ...trip.slice(2, 5).map((x) => ({ ...x, read: x.read + 3e4 }))]), tl);
 });
+
+test('สถานะตัวอ่านรถ: รับเฉพาะค่าที่รู้จัก ไฟล์เสียนับเป็นปกติ', () => {
+  assert.deepEqual(C.parseHealth('{"problem":"login","since":5}'), { problem: 'login', since: 5 });
+  assert.deepEqual(C.parseHealth('{"problem":"<b>","since":"x"}'), { problem: '', since: 0 });
+  assert.deepEqual(C.parseHealth('เสีย'), { problem: '', since: 0 });
+});

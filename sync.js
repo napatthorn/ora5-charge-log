@@ -93,6 +93,11 @@ window.Sync = (() => {
       await DB.write([['meta', 'put', { id: 'car:' + month, sha, samples: Core.parseCar(fromB64(await blob(path))) }]]);
       changed = true;
     }
+    const health = inRepo.get('car/status.json');
+    if (health && (await DB.get('meta', 'carHealth'))?.sha !== health) {
+      await DB.write([['meta', 'put', { id: 'carHealth', sha: health, ...Core.parseHealth(fromB64(await blob('car/status.json'))) }]]);
+      changed = true;
+    }
     if (m.toLocal.del.length) {
       await DB.write(m.toLocal.del.flatMap(([k, id]) => [[k, 'delete', id], ...(k === 'odos' || k === 'places' ? [] : [[k === 'charges' ? 'receipts' : 'photos', 'delete', id]])]));
       changed = true;

@@ -337,6 +337,12 @@
     }
     return out;
   }
+  // ตัวอ่านรถแจ้งว่าอ่านได้ไหม problem ว่าง = ปกติ
+  function parseHealth(text) {
+    let d;
+    try { d = JSON.parse(text); } catch { d = null; }
+    return { problem: ['login', 'gwm'].includes(d?.problem) ? d.problem : '', since: d?.since > 0 ? +d.since : 0 };
+  }
   const localStamp = (ms) => { const d = new Date(ms), p = (n) => String(n).padStart(2, '0'); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`; };
   // แบ่งไทม์ไลน์เป็นรายวัน ใหม่สุดก่อน ช่วงจอดข้ามคืนอยู่ในทุกวันที่จอด การขับนับในวันที่ถึง
   function carDays(timeline) {
@@ -854,5 +860,5 @@
     return out;
   }
 
-  return { has, monthOf, byDate, isPending, parseNum, shiftMonth, shiftDay, summarize, distanceStats, monthlySeries, rankBy, frequentPlaces, currentOdo, odoConflict, toCSV, parseBackup, parseSync, syncText, mergeSync, findDuplicate, metersBetween, carTimeline, parseCar, localStamp, carDays, carRises, missingCharges, carFacts, undatedCharge, paidPerPercent, chargeKind, homeCharges, stationAt, HOME, lifetimeCost, carCost, carPlaces, carRoutes, viaPoints, nearestTambon, nearestPlace, minutesOf, avgKw, savedOf, speedRank, batteryShare, estimatePerKm, cheapestSwitch, timeBands, records, KINDS, lastDay, nightsOf, visitOrder, trips, landmarks, visitsCSV, parseReceipt, niceTicks };
+  return { has, monthOf, byDate, isPending, parseNum, shiftMonth, shiftDay, summarize, distanceStats, monthlySeries, rankBy, frequentPlaces, currentOdo, odoConflict, toCSV, parseBackup, parseSync, syncText, mergeSync, findDuplicate, metersBetween, carTimeline, parseCar, parseHealth, localStamp, carDays, carRises, missingCharges, carFacts, undatedCharge, paidPerPercent, chargeKind, homeCharges, stationAt, HOME, lifetimeCost, carCost, carPlaces, carRoutes, viaPoints, nearestTambon, nearestPlace, minutesOf, avgKw, savedOf, speedRank, batteryShare, estimatePerKm, cheapestSwitch, timeBands, records, KINDS, lastDay, nightsOf, visitOrder, trips, landmarks, visitsCSV, parseReceipt, niceTicks };
 });
